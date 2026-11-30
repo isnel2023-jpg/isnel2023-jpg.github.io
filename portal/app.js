@@ -1389,6 +1389,7 @@ function coMissing(d){
 }
 
 function vCrear(){
+  if(CFG.abbaOrders)return vAbba();
   const st=coState(),d=st.d;
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
   const f=(k,lbl,type,extra)=>`<div class="fld${extra&&extra.full?" full":""}"><label for="co_${k}">${lbl}</label>${type==="area"
@@ -1624,6 +1625,7 @@ async function coBuildPdf(d){
 const money2=(n)=>"$"+nz(n).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
 
 function bindCrear(){
+  if(CFG.abbaOrders)return bindAbba();
   const st=coState();
   const ta=document.getElementById("coTxt");if(ta)ta.oninput=()=>{st.txt=ta.value};
   const form=document.getElementById("coForm");
@@ -1782,6 +1784,270 @@ function ctPanel(){
   </section>`;
 }
 
+// ---------- Crear orden ABBA Roses (Miami y Houston) ----------
+// Dictado → IA (reglas del chat de órdenes) → revisión → 3 PDF con las plantillas originales
+// (-C factura, -P producción y carta térmica 4×6) → orden en el portal + fila en la hoja de Google.
+const AB_PICKUP = { miami: "4995 NW 72nd Ave, Miami, FL", houston: "13502 Northborough Dr, Houston, TX 77067" };
+const AB_LISTO = { miami: { delivery: 60, pickup: 30 }, houston: { delivery: 120, pickup: 120 } }; // minutos antes
+let abFrame = null;
+function abRenderer() {
+  if (abFrame) return abFrame;
+  abFrame = new Promise((res, rej) => {
+    const f = document.createElement("iframe"); f.src = "/portal/abba/render.html"; f.title = "Generador de hojas ABBA";
+    f.style.cssText = "position:fixed;left:-12000px;top:0;width:1000px;height:2400px;border:0";
+    f.onload = () => { const w = f.contentWindow, t0 = Date.now(); (function chk() { if (w.ABBA && w.ABBA.ready) res(w.ABBA); else if (Date.now() - t0 > 20000) rej(new Error("no cargó")); else setTimeout(chk, 100); })(); };
+    document.body.appendChild(f);
+  });
+  abFrame.catch(() => { abFrame = null; });
+  return abFrame;
+}
+function abState() { if (!S.ab) S.ab = { txt: "", d: null, est: null, prev: null, done: null, rec: null }; return S.ab; }
+async function abLoadEstado() { const st = abState(); try { st.est = await P.call("/abba/estado", { raw: true }); } catch (e) { st.est = null; } return st.est; }
+const abT = (h) => { const m = String(h || "").match(/(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m/i); if (!m) return null; let H = +m[1] % 12; if (/p/i.test(m[3])) H += 12; return [H, +(m[2] || 0)]; };
+const abISO = (fecha, hora) => { const t = abT(hora); return fecha && t ? `${fecha}T${String(t[0]).padStart(2, "0")}:${String(t[1]).padStart(2, "0")}` : (fecha ? fecha + "T12:00" : ""); };
+const abFmt = (iso) => { if (!iso) return ""; const d = new Date(iso); if (isNaN(d)) return iso; return d.toLocaleDateString("es-US", { weekday: "short", day: "numeric", month: "short", year: "numeric" }) + " · " + d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }); };
+const abHHMM = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }); };
+function abLines(txt) { return coItems(txt).map((x) => ({ c: x.desc, m: x.precio, tipo: /propina|\btip\b/i.test(x.desc) ? "propina" : /delivery|domicilio|env[ií]o/i.test(x.desc) ? "delivery" : null })).map((x, i, a) => ({ ...x, tipo: x.tipo || (i === 0 || /rosa|ramo|flor|peon|girasol|lirio|bouquet|caja|tulip|orqu|hortens/i.test(x.c) ? "flores" : "extra") })); }
+function abTotals(d) {
+  const L = abLines(d.lineasTxt), sum = (t) => L.filter((x) => x.tipo === t).reduce((a, x) => a + nz(x.m), 0);
+  const total = L.reduce((a, x) => a + nz(x.m), 0), propina = sum("propina");
+  return { L, total, propina, flores: sum("flores"), extras: sum("extra"), delivery: sum("delivery"), abonado: Math.min(nz(d.abonado), total) };
+}
+// carta: en el formulario los párrafos van separados por una línea en blanco y los saltos son saltos de línea
+const abCuerpoToCard = (t) => String(t || "").trim().split(/\n\s*\n/).map((p) => p.split("\n").map((x) => x.trim()).filter(Boolean).join("|")).filter(Boolean).join("\n");
+const abCardToCuerpo = (t) => String(t || "").split("\n").map((p) => p.split("|").join("\n")).join("\n\n");
+const abFlat = (t) => String(t || "").replace(/\s*\n\s*/g, " ").replace(/\s+/g, " ").trim();
+function abCarta(d) { return { saludo: d.saludo || "", cuerpo: abCuerpoToCard(d.cuerpo), firma: d.firma || "", versiculo: abCuerpoToCard(d.versiculo).replace(/\n/g, "|"), cita: d.cita || "", size: 13, centrar: true, vertical: true }; }
+function abCartaPlana(d) { return d.llevaCarta === "si" ? [abFlat(d.saludo), abFlat(d.cuerpo)].filter(Boolean).join(" ") + ((d.firma || d.cita) ? " — " + [abFlat(d.firma), d.cita].filter(Boolean).join(" · ") : "") : ""; }
+function abMissing(d) {
+  const m = [], T = abTotals(d);
+  if (!String(d.cliente || "").trim() && !String(d.telefono || "").trim()) m.push("Nombre o teléfono del cliente");
+  if (!String(d.cantidad || "").trim() || !String(d.color || "").trim()) m.push("Cantidad y color de las flores");
+  if (!String(d.papel || "").trim()) m.push("Color del papel");
+  if (!d.fecha) m.push(d.entrega === "delivery" ? "Fecha de entrega" : "Fecha en que recoge");
+  if (!abT(d.hora)) m.push(d.entrega === "delivery" ? "Hora de entrega" : "Hora en que recoge");
+  if (d.entrega === "delivery") { if (!String(d.direccion || "").trim()) m.push("Dirección de entrega"); if (!String(d.recibe || "").trim()) m.push("Quién recibe"); }
+  if (!T.L.length || T.total <= 0) m.push("Los precios del desglose");
+  else if (coLines(d.lineasTxt).some((l) => !l.includes("|"))) m.push("Cada línea del desglose necesita su precio después de “|” (0 si es obsequio)");
+  if (!d.pagoDicho) m.push("Cuánto pagó ya el cliente (puede ser $0)");
+  if (d.llevaCarta === "si" && !String(d.cuerpo || "").trim()) m.push("El texto de la carta");
+  if (d.llevaCarta === "si" && !String(d.cita || "").trim()) m.push("El versículo de la carta");
+  if (String(d.cintaLleva) === "true" && !String(d.cinta || "").trim()) m.push("El texto de la cinta");
+  return m;
+}
+// datos de la plantilla original (render.py)
+function abSheetState(d, num, cliLabel) {
+  const T = abTotals(d), iso = abISO(d.fecha, d.hora), ct = d.ciudad === "houston" ? " CT" : "";
+  const listo = new Date(new Date(iso).getTime() - AB_LISTO[d.ciudad][d.entrega === "delivery" ? "delivery" : "pickup"] * 6e4);
+  const listoISO = isNaN(listo) ? "" : `${listo.getFullYear()}-${String(listo.getMonth() + 1).padStart(2, "0")}-${String(listo.getDate()).padStart(2, "0")}T${String(listo.getHours()).padStart(2, "0")}:${String(listo.getMinutes()).padStart(2, "0")}`;
+  return { num, creado: new Date().toISOString(), flores: d.flores || "Rosas", colorRosas: d.color || "", presentacion: d.presentacion || "Bouquet", cantidad: String(d.cantidad || ""), papel: d.papel || "",
+    extras: d.extras || "", extrasNo: !String(d.extras || "").trim(), fechaHora: iso, fechaTexto: abFmt(iso) + ct, listoTexto: abFmt(listoISO) + ct,
+    carta: abCartaPlana(d), cartaNo: d.llevaCarta !== "si", cinta: d.cinta || "", cintaNo: !String(d.cinta || "").trim(), costos: [{ c: "", m: "" }],
+    entrega: d.entrega === "delivery" ? "delivery" : "pickup", cliNombre: [cliLabel, d.cliente].filter(Boolean).join(" · "), cliTel: d.telefono || "",
+    recNombre: d.recibe || "", recTel: d.recibeTel || "", direccion: d.entrega === "delivery" ? d.direccion || "" : "",
+    orden: T.L.map((x) => ({ c: x.c, m: String(x.m) })), pago: T.abonado >= T.total ? "completo" : "abono", medio: d.metodoAbono || (T.abonado ? "" : "por pagar"), abonado: String(T.abonado),
+    _listoHHMM: abHHMM(listoISO) };
+}
+function abFila(d, st, num, cliLabel) {
+  const T = abTotals(d), saldo = Math.max(0, T.total - T.abonado), ct = d.ciudad === "houston" ? " CT" : "";
+  return { num, fecha_orden: today(), fecha_entrega: d.fecha, hora: abHHMM(st.fechaHora) + ct, tipo: d.entrega === "delivery" ? "Delivery" : "Pickup", tener_listo: st._listoHHMM + ct,
+    cliente: [d.cliente, cliLabel && d.cliente ? `(${cliLabel})` : cliLabel].filter(Boolean).join(" "), contacto_whatsapp: cliLabel || d.contacto || "", tel_cliente: d.telefono || "",
+    recibe: d.recibe || "", tel_recibe: d.recibeTel || "", direccion: d.entrega === "delivery" ? d.direccion || "" : AB_PICKUP[d.ciudad],
+    cantidad: d.cantidad, color: d.color, papel: d.papel, presentacion: d.presentacion || "Bouquet", extras: d.extras || "", cinta: d.cinta || "",
+    lleva_carta: d.llevaCarta === "si" ? "Sí" : "No", versiculo: d.llevaCarta === "si" ? d.cita || "" : "",
+    total: T.total - T.propina, abonado: Math.min(T.abonado, T.total - T.propina), saldo, monto_rosas: T.flores, monto_extras: T.extras, monto_delivery: T.delivery,
+    extras_detalle: T.L.filter((x) => x.tipo === "extra").map((x) => `${x.c} ${x.m ? "$" + nz(x.m) : "(obsequio)"}`).join(" + "),
+    link_produccion: `Portal Lion · ${num}-P`, link_contabilidad: `Portal Lion · ${num}-C`,
+    desglose: T.L.filter((x) => x.tipo !== "propina").map((x) => `${x.c} $${nz(x.m)}`).join(" + "),
+    estado_pago: saldo <= 0 ? "Pagado" : T.abonado > 0 ? "Con saldo" : (d.entrega === "delivery" ? "Paga al recibir" : "Paga al recoger"), estado_entrega: "Pendiente", evento_calendario: "",
+    notas: [d.notas, T.propina ? `Propina $${T.propina} (no cuenta en metas)` : "", d.metodo && saldo > 0 ? `Falta ${"$" + saldo} por ${d.metodo}` : "", `Creada en el portal por ${SHORT}`].filter(Boolean).join(" · "),
+    carta_texto: abCartaPlana(d), millas: "", screenshot_millas: "" };
+}
+async function abPdfs(d, num, cliLabel) {
+  const R = await abRenderer(), st = abSheetState(d, num, cliLabel);
+  if (!window.PDFLib) await loadScript("/portal/vendor/pdf-lib.min.js");
+  const { PDFDocument } = window.PDFLib;
+  const page = async (cv, w, h, fit) => {
+    const doc = await PDFDocument.create(); const jpg = await doc.embedJpg(cv.toDataURL("image/jpeg", 0.92));
+    const pg = doc.addPage([w, h]); let iw = w, ih = (cv.height / cv.width) * w;
+    if (fit && ih > h) { ih = h; iw = (cv.width / cv.height) * h; }
+    pg.drawImage(jpg, { x: (w - iw) / 2, y: h - ih, width: iw, height: ih }); return new Uint8Array(await doc.save());
+  };
+  const out = { st }, prev = {};
+  for (const k of ["C", "P"]) { const cv = await R.renderSheet(st, k); out[k] = await page(cv, 612, 792, true); prev[k] = cv.toDataURL("image/jpeg", 0.7); }
+  if (d.llevaCarta === "si") { const r = await R.renderCard(abCarta(d)); out.carta = await page(r.canvas, 288, 432, true); prev.carta = r.canvas.toDataURL("image/jpeg", 0.8); out.cartaSize = r.size; out.cartaCabe = r.fits; }
+  out.prev = prev; return out;
+}
+
+function vAbba() {
+  const st = abState(), d = st.d, E = st.est;
+  if (!E) setTimeout(async () => { await abLoadEstado(); if (S.tab === "crear") render(); }, 0);
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const f = (k, lbl, type, x) => `<div class="fld${x && x.full ? " full" : ""}"><label for="ab_${k}">${lbl}</label>${type === "area"
+    ? `<textarea id="ab_${k}" data-k="${k}" rows="${(x && x.rows) || 3}" placeholder="${esc((x && x.ph) || "")}">${esc(d[k] ?? "")}</textarea>`
+    : type === "sel" ? `<select id="ab_${k}" data-k="${k}">${x.opts.map(([v, n]) => `<option value="${esc(v)}" ${String(d[k]) === v ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`
+    : `<input id="ab_${k}" data-k="${k}" type="${type || "text"}" value="${esc(d[k] ?? "")}"${type === "number" ? ' min="0" step="0.01"' : ""} placeholder="${esc((x && x.ph) || "")}">`}</div>`;
+  if (st.done) return `<section class="panel"><div class="panel-h"><h2>✅ Orden ${esc(st.done.num)} guardada</h2></div>
+    <p style="margin:0">Quedó en Órdenes${st.done.hoja ? " y en la hoja de Google de " + (st.done.ciudad === "houston" ? "Houston" : "Miami") : ""}.${st.done.hojaErr ? ` <b style="color:var(--bad)">${esc(st.done.hojaErr)}</b>` : ""}</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${st.done.links.map((l) => `<a class="btn${l.pri ? " pri" : ""}" href="${l.url}" download="${esc(l.name)}">⬇ ${esc(l.label)}</a>`).join("")}</div>
+    <div><button class="btn" type="button" data-act="abNueva">Crear otra orden</button></div></section>`;
+  const T = d ? abTotals(d) : null, miss = d ? ((d.faltan || []).length ? d.faltan : abMissing(d)) : [];
+  return `<section class="panel">
+    <div class="panel-h"><h2>Crear orden ABBA Roses</h2><span class="muted">${E ? `Siguiente: Miami ${E.miami.siguiente} · Houston ${E.houston.siguiente}` : "Cargando numeración…"}</span></div>
+    <p style="margin:0 0 10px">Dila de corrido: <b>Miami o Houston</b>, cliente y teléfono (y si es cliente nuevo), cantidad y color de rosas, papel, extras, cinta, <b>el mensaje de la carta</b>, pickup o delivery (dirección y quién recibe), fecha y hora, precios, cuánto pagó y cómo.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn pri co-mic${st.rec ? " rec" : ""}" type="button" data-act="abMic">${st.rec ? "⏹ Detener" : "🎤 Toca y habla"}</button>${SR ? "" : `<span class="muted" style="font-size:.85rem">Si no sale el micrófono, toca el cuadro y usa el 🎤 del teclado.</span>`}</div>
+    <textarea id="abTxt" rows="5" style="width:100%;margin-top:10px" placeholder="Ej: Miami. Cliente nuevo, Laura, 305 555 1234. 100 rosas rojas papel negro, cinta que diga Te amo, con carta: quiero decirle que es lo mejor que me ha pasado. Delivery el sábado a las 6 de la tarde a 3000 NE 2nd Ave, recibe Ana. 150 el ramo, 20 la cinta, 40 el delivery. Pagó 100 por Zelle, el resto cash.">${esc(st.txt)}</textarea>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn pri" type="button" data-act="abAi">✨ ${d ? "Actualizar la orden con lo dictado" : "Armar la orden"}</button>${d || st.txt ? `<button class="btn" type="button" data-act="abReset">Empezar de nuevo</button>` : ""}</div>
+    <span class="muted" id="abMsg" style="font-size:.85rem"></span>
+    ${d && miss.length ? `<div class="banner" style="background:var(--warn-soft);color:var(--ink);margin-top:10px;display:block"><b>Antes de crear la orden faltan estos datos:</b><ul style="margin:6px 0;padding-left:20px">${miss.map((q) => `<li>${esc(q)}</li>`).join("")}</ul>Contesta hablando y toca <b>“Actualizar la orden con lo dictado”</b>, o llénalo abajo.</div>` : ""}
+  </section>
+  ${d ? `<section class="panel"><div class="panel-h"><h2>Revisa la orden</h2><span class="muted">${E ? (d.ciudad === "houston" ? E.houston.siguiente : E.miami.siguiente) + " (se confirma al guardar)" : ""}</span></div>
+    <form class="f" id="abForm" onsubmit="return false">
+      ${f("ciudad", "Ciudad", "sel", { opts: [["miami", "Miami"], ["houston", "Houston"]] })}
+      ${f("nuevoCliente", "¿Cliente nuevo?", "sel", { opts: [["si", `Sí (será ${E ? (d.ciudad === "houston" ? E.houston.clienteNuevo : E.miami.clienteNuevo) : "el siguiente número"})`], ["no", "No, ya es cliente"]] })}
+      ${d.nuevoCliente === "no" ? f("contacto", "¿Cómo está guardado en WhatsApp?", "text", { ph: "Cliente 155" }) : ""}
+      ${f("cliente", "Nombre del cliente")}${f("telefono", "Teléfono", "tel")}
+      <div class="sep lbl">Pedido</div>
+      ${f("cantidad", "Cantidad")}${f("color", "Color", "text", { ph: "Rojas" })}${f("flores", "Flores", "text", { ph: "Rosas" })}${f("papel", "Papel", "text", { ph: "Negro" })}${f("presentacion", "Presentación", "text", { ph: "Bouquet" })}
+      ${f("extras", "Extras (o vacío)", "text", { ph: "Mariposas" })}${f("cinta", "Texto de la cinta (o vacío)", "text", { ph: "HAPPY BIRTHDAY" })}
+      <div class="sep lbl">Entrega</div>
+      ${f("entrega", "Tipo", "sel", { opts: [["pickup", "Pickup"], ["delivery", "Delivery"]] })}${f("fecha", "Fecha", "date")}${f("hora", "Hora", "text", { ph: "6:00 PM" })}
+      ${d.entrega === "delivery" ? f("recibe", "Quién recibe") + f("recibeTel", "Teléfono de quien recibe", "tel") + f("direccion", "Dirección", "text", { full: true }) : ""}
+      <div class="sep lbl">Carta</div>
+      ${f("llevaCarta", "¿Lleva carta?", "sel", { opts: [["si", "Sí"], ["no", "No"]] })}
+      ${d.llevaCarta === "si" ? f("saludo", "Saludo (opcional)", "text", { full: true }) + f("cuerpo", "Carta (línea en blanco = párrafo nuevo)", "area", { full: true, rows: 7 }) + f("firma", "Firma (opcional)", "text", { full: true }) + f("versiculo", "Texto del versículo", "area", { full: true, rows: 2 }) + f("cita", "Cita", "text", { ph: "1 Corintios 13:4" }) : ""}
+      <div class="sep lbl">Precios y pago</div>
+      ${f("lineasTxt", "Desglose (descripción | precio; 0 si es obsequio)", "area", { full: true, rows: 4, ph: "Ramo 100 rosas rojas · papel negro | 150\nCinta personalizada \"Te amo\" | 20\nDelivery | 40" })}
+      <div class="fld"><label>Total</label><b class="num" id="abTot" style="font-size:1.2rem">${money(T.total)}</b></div>
+      ${f("abonado", "Ya pagó (USD)", "number")}${f("metodoAbono", "Cómo pagó", "text", { ph: "Zelle" })}${f("metodo", "Cómo paga lo que falta", "text", { ph: "Cash al recoger" })}
+      <div class="sep lbl">Para el conteo del portal</div>
+      ${f("nat", "Rosas naturales", "number")}${f("dye", "Rosas tinturadas", "number")}${f("notas", "Notas internas (opcional)", "text", { full: true })}
+    </form>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn pri" type="button" data-act="abPrev">📄 Ver las hojas (-C, -P y carta)</button>${st.prev ? `<button class="btn ok" type="button" data-act="abSave">✅ Guardar orden ${E ? (d.ciudad === "houston" ? E.houston.siguiente : E.miami.siguiente) : ""}</button>` : ""}</div>
+    ${st.prev ? `${st.prev.cartaCabe === false ? `<div class="banner" style="margin-top:8px">La carta es muy larga: aun en letra 10 no cabe. Acórtala.</div>` : ""}<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:10px">${[["C", "Factura -C"], ["P", "Producción -P"], ["carta", "Carta"]].filter(([k]) => st.prev.prev[k]).map(([k, n]) => `<figure style="margin:0"><figcaption class="muted" style="font-size:.8rem">${n}</figcaption><img src="${st.prev.prev[k]}" alt="${n}" style="width:100%;border:1px solid var(--line)"></figure>`).join("")}</div>` : ""}
+  </section>` : ""}`;
+}
+
+async function abAi() {
+  const st = abState(), msg = document.getElementById("abMsg"), txt = (document.getElementById("abTxt").value || "").trim(); st.txt = txt;
+  if (!txt) { msg.textContent = "Primero dicta o escribe la orden."; return; }
+  if (!S.sample) { msg.textContent = "La IA no está disponible ahora."; return; }
+  if (!st.est) await abLoadEstado();
+  msg.textContent = "La IA está armando la orden…";
+  const usados = (st.est && st.est.versiculos || []).slice(0, 400).join("; ");
+  const prev = st.d ? `\n\nORDEN ACTUAL (actualízala con lo nuevo; conserva lo que no cambie):\n${JSON.stringify({ ciudad: st.d.ciudad, cliente_nuevo: st.d.nuevoCliente === "si", contacto: st.d.contacto, cliente: st.d.cliente, telefono: st.d.telefono, flores: st.d.flores, color: st.d.color, cantidad: st.d.cantidad, papel: st.d.papel, presentacion: st.d.presentacion, extras: st.d.extras, cinta: st.d.cinta, entrega: st.d.entrega, fecha: st.d.fecha, hora: st.d.hora, recibe: st.d.recibe, recibe_tel: st.d.recibeTel, direccion: st.d.direccion, lleva_carta: st.d.llevaCarta === "si", carta: { saludo: st.d.saludo, cuerpo: st.d.cuerpo, firma: st.d.firma, versiculo: st.d.versiculo, cita: st.d.cita }, lineas: coItems(st.d.lineasTxt), abonado: nz(st.d.abonado), pago_dicho: !!st.d.pagoDicho, metodo_abono: st.d.metodoAbono, metodo_resto: st.d.metodo, rosas_naturales: nz(st.d.nat), rosas_tinturadas: nz(st.d.dye), notas: st.d.notas })}` : "";
+  const prompt = `Eres el asistente de órdenes de ABBA Roses, floristería cristiana con tiendas en Miami y Houston. Un vendedor dictó una orden por voz (puede tener palabras mal oídas o números en letras): corrígelo con sentido común, pero NUNCA inventes precios, pagos, direcciones ni datos que no dijo. Hoy es ${today()} (AAAA-MM-DD); convierte "hoy", "mañana", "el sábado", etc. a fecha.
+
+REGLAS DE LA ORDEN
+- Ciudad: "miami" o "houston". Si no la dijo, pregúntala.
+- Desglose ("lineas"): una línea por cada cosa que se cobra, con su precio: el ramo (ej. "Ramo 100 rosas rojas · papel negro"), cada extra (cinta personalizada con su texto entre comillas, globos, chocolates, mariposas…) y el delivery. Obsequios con precio 0 y "(obsequio)". Si dijo una propina, va en su propia línea "Propina". Si solo dijo el total y no cuánto vale cada cosa, NO lo repartas: pregúntalo.
+- Rosas naturales y tinturadas (azules, pintadas, etc.) se cuentan aparte.
+
+REGLAS DE LA CARTA (si lleva carta)
+- Mantén la idea y las palabras del cliente; solo pule ortografía, puntuación y fluidez. "Hazla más bonita" = mejorar ritmo y calidez sin cambiar el mensaje.
+- Mismo idioma que el cliente. No mezcles tú y usted. Suaviza groserías. Sin emojis. Nunca "Jehová" ni "Yahweh": usa "el Señor", "Dios" o "Jesús".
+- "cuerpo": 2 a 4 párrafos cortos separados por una línea en blanco, con saltos de línea (\\n) manuales para que las líneas queden balanceadas y ninguna quede con una sola palabra suelta.
+- "saludo" opcional (ej. "Mi amor:", "Happy birthday, Taylor."). "firma" opcional (lo que diga el cliente: "Con amor, tu esposo", "Giovanni").
+- Versículo: SIEMPRE uno que conecte con el mensaje. En español tipo Reina-Valera o NVI (con "el Señor" en lugar de "Jehová"); en inglés NIV o NKJV. Puede ser la frase clave del versículo. Escríbelo EXACTO, no de memoria aproximada; si no estás seguro de las palabras exactas, escoge otro que sí conozcas bien.
+- NO repitas un versículo ya usado (salvo que el cliente lo pida). Ya usados: ${usados}.
+
+PREGUNTAS ("faltan"): una pregunta corta (en español, de tú) por cada dato obligatorio que falte en el dictado y en la orden actual: ciudad · nombre o teléfono del cliente · si es cliente nuevo · cantidad y color · papel · pickup o delivery · si es delivery: dirección y quién recibe · fecha y hora · precio de cada cosa · cuánto pagó ya (puede ser $0) y cómo paga lo que falta · si lleva carta y su mensaje · texto de la cinta si lleva. Si está todo, "faltan": [].
+
+Responde SOLO un objeto JSON:
+{"ciudad":"miami"|"houston"|null,"cliente_nuevo":boolean|null,"contacto":string|null (cómo está guardado en WhatsApp, ej. "Cliente 155"),"cliente":string|null,"telefono":string|null,
+"flores":string ("Rosas" salvo que diga otra flor),"color":string|null,"cantidad":string|null,"papel":string|null,"presentacion":string ("Bouquet" salvo que diga corazón, caja, etc.),"extras":string|null (ej. "Mariposas · globos"),"cinta":string|null (texto exacto de la cinta),
+"entrega":"pickup"|"delivery","fecha":"AAAA-MM-DD"|null,"hora":string|null (ej. "6:00 PM"),"recibe":string|null,"recibe_tel":string|null,"direccion":string|null,
+"lleva_carta":boolean,"carta":{"saludo":string,"cuerpo":string,"firma":string,"versiculo":string,"cita":string},
+"lineas":[{"desc":string,"precio":number}],"pago_dicho":boolean,"abonado":number,"metodo_abono":string|null,"metodo_resto":string|null,
+"rosas_naturales":number,"rosas_tinturadas":number,"notas":string|null,"faltan":[string]}${prev}
+
+DICTADO (puede traer al final las respuestas a las preguntas):
+${txt.slice(0, 8000)}`;
+  try {
+    const r = await S.sample.json(prompt, { modelTier: "default", cache: false });
+    if (!r || typeof r !== "object") throw new Error("vacío");
+    const o = st.d || {}, c = r.carta || {};
+    st.d = { ...o, ciudad: r.ciudad === "houston" ? "houston" : r.ciudad === "miami" ? "miami" : (o.ciudad || "miami"),
+      nuevoCliente: r.cliente_nuevo === false ? "no" : r.cliente_nuevo === true ? "si" : (o.nuevoCliente || "si"), contacto: r.contacto || o.contacto || "",
+      cliente: r.cliente || o.cliente || "", telefono: r.telefono || o.telefono || "", flores: r.flores || "Rosas", color: r.color || "", cantidad: r.cantidad ? String(r.cantidad) : "",
+      papel: r.papel || "", presentacion: r.presentacion || "Bouquet", extras: r.extras || "", cinta: r.cinta || "", cintaLleva: !!r.cinta,
+      entrega: r.entrega === "delivery" ? "delivery" : "pickup", fecha: /^\d{4}-\d{2}-\d{2}$/.test(r.fecha || "") ? r.fecha : (o.fecha || ""), hora: r.hora || "",
+      recibe: r.recibe || "", recibeTel: r.recibe_tel || "", direccion: r.direccion || "",
+      llevaCarta: r.lleva_carta ? "si" : "no", saludo: c.saludo || "", cuerpo: c.cuerpo || "", firma: c.firma || "", versiculo: c.versiculo || "", cita: c.cita || "",
+      lineasTxt: Array.isArray(r.lineas) && r.lineas.length ? r.lineas.filter((l) => l && l.desc).map((l) => `${String(l.desc).replace(/\|/g, "/")} | ${nz(l.precio)}`).join("\n") : (o.lineasTxt || ""),
+      pagoDicho: !!r.pago_dicho || !!o.pagoDicho, abonado: nz(r.abonado), metodoAbono: r.metodo_abono || "", metodo: r.metodo_resto || "",
+      nat: Math.max(0, Math.round(nz(r.rosas_naturales))), dye: Math.max(0, Math.round(nz(r.rosas_tinturadas))), notas: r.notas || "",
+      faltan: (Array.isArray(r.faltan) ? r.faltan : []).filter((x) => typeof x === "string" && x.trim()).slice(0, 12) };
+    st.prev = null; render();
+    const m2 = document.getElementById("abMsg"); if (m2) m2.textContent = (st.d.faltan.length || abMissing(st.d).length) ? "La IA necesita unos datos más (mira la lista)." : "Listo. Revisa y toca “Ver las hojas”.";
+  } catch (e) { msg.textContent = e.code === "rate_limited" ? "Muchas solicitudes seguidas; intenta en un rato." : "No pude armar la orden. Intenta otra vez o dila más despacio."; }
+}
+
+function bindAbba() {
+  const st = abState();
+  const ta = document.getElementById("abTxt"); if (ta) ta.oninput = () => { st.txt = ta.value; };
+  const form = document.getElementById("abForm");
+  if (form) form.querySelectorAll("[data-k]").forEach((el) => {
+    el.oninput = el.onchange = (ev) => { st.d[el.dataset.k] = el.value; if (el.dataset.k === "abonado") st.d.pagoDicho = true; if (el.dataset.k === "cinta") st.d.cintaLleva = !!el.value.trim();
+      if (st.prev) { st.prev = null; view.querySelectorAll('[data-act="abSave"]').forEach((x) => x.remove()); }
+      if (["ciudad", "nuevoCliente", "entrega", "llevaCarta"].includes(el.dataset.k) && ev.type === "change") { render(); return; }
+      const a = document.getElementById("abTot"); if (a) a.textContent = money(abTotals(st.d).total); };
+  });
+  const on = (a, fn) => { const b = view.querySelector(`[data-act="${a}"]`); if (b) b.onclick = fn; };
+  on("abMic", () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (st.rec) { try { st.rec.stop(); } catch (e) {} return; }
+    if (!SR) { toast("Este navegador no tiene dictado aquí. Usa el micrófono del teclado."); ta && ta.focus(); return; }
+    const r = new SR(); r.lang = CFG.voiceLang || "es-US"; r.continuous = true; r.interimResults = true;
+    const base = ta.value.trim() ? ta.value.trim() + " " : ""; let fin = "";
+    r.onresult = (e) => { let tmp = ""; for (let i = e.resultIndex; i < e.results.length; i++) { const x = e.results[i][0].transcript; if (e.results[i].isFinal) fin += x.trim() + " "; else tmp += x; } const el = document.getElementById("abTxt"); if (el) { el.value = (base + fin + tmp).trimStart(); st.txt = el.value; } };
+    r.onerror = (e) => toast(e.error === "not-allowed" ? "Dale permiso al micrófono y toca otra vez." : "El dictado se detuvo. Toca otra vez.");
+    r.onend = () => { st.rec = null; const el = document.getElementById("abTxt"); if (el) st.txt = el.value; render(); };
+    try { r.start(); st.rec = r; render(); } catch (e) { toast("No se pudo abrir el micrófono."); }
+  });
+  on("abAi", async () => { const b = view.querySelector('[data-act="abAi"]'); b.disabled = true; if (st.rec) { try { st.rec.stop(); } catch (e) {} } await abAi(); b.disabled = false; });
+  on("abReset", () => { if (st.rec) { try { st.rec.stop(); } catch (e) {} } S.ab = { est: st.est, txt: "", d: null, prev: null, done: null, rec: null }; render(); });
+  on("abNueva", () => { S.ab = null; render(); });
+  on("abPrev", async () => {
+    const d = st.d, miss = abMissing(d);
+    if ((d.faltan || []).length) { const b0 = view.querySelector('[data-act="abPrev"]'); if (b0) { b0.disabled = true; b0.textContent = "Revisando con la IA…"; } await abAi(); if ((st.d.faltan || []).length || abMissing(st.d).length) { toast("Todavía falta: " + ((st.d.faltan || [])[0] || abMissing(st.d)[0])); return; } }
+    else if (miss.length) { toast("Falta: " + miss[0]); render(); return; }
+    const b = view.querySelector('[data-act="abPrev"]'); if (b) { b.disabled = true; b.textContent = "Armando las hojas…"; }
+    try { if (!st.est) await abLoadEstado(); const E = st.est[st.d.ciudad]; st.prev = await abPdfs(st.d, E.siguiente, st.d.nuevoCliente === "si" ? E.clienteNuevo : st.d.contacto); render(); }
+    catch (e) { if (b) { b.disabled = false; b.textContent = "📄 Ver las hojas (-C, -P y carta)"; } toast("No pude armar las hojas. Intenta otra vez."); }
+  });
+  on("abSave", async () => {
+    const d = st.d, b = view.querySelector('[data-act="abSave"]'); if (!b || b.disabled) return; b.disabled = true; b.textContent = "Guardando…";
+    let res;
+    try { res = await P.call("/abba/reservar", { raw: true, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ciudad: d.ciudad, nuevoCliente: d.nuevoCliente === "si" }) }); }
+    catch (e) { b.disabled = false; b.textContent = "✅ Guardar orden"; toast("No se pudo reservar el número. Revisa tu internet."); return; }
+    const num = res.num, cliLabel = d.nuevoCliente === "si" ? res.cliente : d.contacto;
+    try {
+      const out = await abPdfs(d, num, cliLabel), base = `${num}`, who = (cliLabel || d.cliente || "Cliente").replace(/[^\w\s-]/g, "").replace(/\s+/g, "");
+      const files = { C: new File([out.C], `${base}-C_${who}.pdf`, { type: "application/pdf" }), P: new File([out.P], `${base}-P_${who}.pdf`, { type: "application/pdf" }) };
+      if (out.carta) files.carta = new File([out.carta], `Carta_${base}_${who}.pdf`, { type: "application/pdf" });
+      const ids = {};
+      for (const [k, f] of Object.entries(files)) { try { const r = await S.assets.upload(f); ids[k] = r.id; } catch (e) {} }
+      const T = abTotals(d), tot = T.total - T.propina, paid = Math.min(T.abonado, tot), k = today(), now = Date.now(), full = paid >= tot;
+      const s = { id: uid(), leadId: "", orderNo: num, client: [d.cliente, cliLabel].filter(Boolean).join(" · "), phone: d.telefono || "", brand: "ABBA Roses",
+        product: `${d.cantidad} ${(d.flores || "rosas").toLowerCase()} ${String(d.color || "").toLowerCase()} · papel ${String(d.papel || "").toLowerCase()}${d.ciudad === "houston" ? " · Houston" : ""}`,
+        natQty: nz(d.nat), dyeQty: nz(d.dye), extras: T.L.filter((x) => x.tipo === "extra").map((x) => ({ name: x.c })), extrasAmt: T.extras, deliveryAmt: T.delivery,
+        notes: abFila(d, out.st, num, cliLabel).notas, orderText: st.txt.slice(0, 4000), total: tot, paid, status: full ? "pagada" : "pendiente", saleDay: k, paidDay: full ? k : null,
+        deliveryDay: d.fecha || k, delivered: false, fileId: ids.C || null, fileType: ids.C ? "application/pdf" : null, created: now, payments: paid ? [{ t: now, amount: paid }] : [],
+        log: [{ t: now, text: `Orden ${num} creada en Crear orden ABBA (${d.ciudad === "houston" ? "Houston" : "Miami"})` }],
+        abba: { ciudad: d.ciudad, cliente: cliLabel || "", propina: T.propina, files: ids, carta: d.llevaCarta === "si" ? abCarta(d) : null, hoja: false } };
+      S.sales[s.id] = s; const ok = await save("sales", s);
+      let hojaErr = "";
+      try { await P.call("/abba/hoja", { raw: true, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ciudad: d.ciudad, fila: abFila(d, out.st, num, cliLabel), cita: d.llevaCarta === "si" ? d.cita : "" }) });
+        const s2 = { ...s, abba: { ...s.abba, hoja: true } }; S.sales[s.id] = s2; await save("sales", s2); }
+      catch (e) { hojaErr = "No se pudo escribir en la hoja de Google: avísale a Isnel (" + (e.message || "error") + ")."; }
+      const links = Object.entries(files).map(([k2, f]) => ({ url: URL.createObjectURL(f), name: f.name, label: k2 === "carta" ? "Carta" : k2 === "C" ? "Factura -C" : "Producción -P", pri: k2 !== "C" }));
+      st.done = { num, ciudad: d.ciudad, hoja: !hojaErr, hojaErr, links, ok }; st.d = null; st.prev = null; st.txt = ""; st.est = null; render();
+      toast(ok ? `Orden ${num} guardada` : `Orden ${num}: revisa tu conexión`);
+    } catch (e) { b.disabled = false; b.textContent = "✅ Guardar orden"; toast(`El número ${num} quedó reservado pero algo falló al guardar. Avísale a Isnel.`); }
+  });
+}
+
 // ---------- binding ----------
 async function copy(text){try{await navigator.clipboard.writeText(text);toast("Copiado");return true}catch(e){toast("Selecciona el texto y cópialo a mano");return false}}
 function bind(){
@@ -1866,7 +2132,7 @@ render();
     if(S.importing||S.dragging)return;
     const a=document.activeElement;
     if(a&&(view.contains(a)||layer.contains(a))&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)){paintTabs();return}
-    if(layer.querySelector("#dofForm")||(S.tab==="ordenes"&&S.draft)||(S.tab==="crear"&&S.co&&(S.co.txt||S.co.d||S.co.rec))){paintTabs();return}
+    if(layer.querySelector("#dofForm")||(S.tab==="ordenes"&&S.draft)||(S.tab==="crear"&&S.co&&(S.co.txt||S.co.d||S.co.rec))||(S.tab==="crear"&&S.ab&&(S.ab.txt||S.ab.d||S.ab.rec||S.ab.done))){paintTabs();return}
     render();checkinTick();
   };
   for(const c of cols){
