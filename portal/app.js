@@ -1066,6 +1066,7 @@ function vResumen(){
   if(S.months[S.month])return vResumenCerrado(S.months[S.month])+monthsCompare();
   const m=S.month,a=m+"-01",b=m+"-31";
   const paid=cutAdjust(paidBetween(a,b),m);
+  const movedOut=PAYCUT[m]?paidBetween(a,b).filter(s=>lastPayT(s)>=PAYCUT[m]):[],movedComm=movedOut.reduce((x,s)=>x+commissionOf(s),0);
   const sold=salesBetween(a,b),st=productStats(sold);
   const pend=orders().filter(s=>s.status!=="pagada"&&COMMISSION_BRANDS.includes(s.brand));
   const comm=paid.reduce((x,s)=>x+commissionOf(s),0),commPend=pend.reduce((x,s)=>x+commPendOf(s),0);
@@ -1101,7 +1102,7 @@ function vResumen(){
     <div class="summary">
       ${COMMISSION?`<div class="stat"><span class="lbl">Pagado completo ${esc(COMMISSION_BRANDS.join(", "))} (hasta hoy)</span><b>${money(comm/COMMISSION)}</b><span class="muted">${paid.filter(s=>commissionOf(s)).length} órdenes pagadas completas · los abonos cuentan cuando terminen de pagar</span></div>
       <div class="stat"><span class="lbl">Por cobrar (${esc(COMMISSION_BRANDS.join(", "))})</span><b>${money(commPend/COMMISSION)}</b><span class="muted">total de ${pend.length} órdenes sin pagar completo (ya abonaron ${money(commPend/COMMISSION-pend.reduce((x,s)=>x+(s.total-s.paid),0))})</span></div>
-      <div class="stat hl"><span class="lbl">${PCT} ganado</span><b>${money(comm)}</b></div>
+      <div class="stat hl"><span class="lbl">${PCT} ganado</span><b>${money(comm)}</b></div>${movedOut.length?`<div class="stat"><span class="lbl">Pasa a ${fmtMonth(addDays(m+"-28",7).slice(0,7))}</span><b>${money(movedComm)}</b><span class="muted">${movedOut.length} venta${movedOut.length===1?"":"s"} pagada${movedOut.length===1?"":"s"} después del cierre (${movedOut.map(s=>esc(ordNo(s))).join(", ")}): cuentan en ventas de este mes, su comisión se paga el mes siguiente</span></div>`:""}
       <div class="stat"><span class="lbl">${PCT} por cobrar</span><b>${money(commPend)}</b><span class="muted">cuando paguen completo</span></div>`:""}
       <div class="stat"><span class="lbl">Sueldo base</span><b>${money(basePayFor(m))}</b></div>
       ${BONUS?`<div class="stat${st.total>=BONUS.goal?" hl":""}"><span class="lbl">Bono por llegar a ${money(BONUS.goal)}</span><b>${money(bonusOf(st.total))}</b><span class="muted">${st.total>=BONUS.goal?"¡Meta lograda!":"Te faltan "+money(BONUS.goal-st.total)+" para ganar "+money(BONUS.amount)}</span></div>`:""}
