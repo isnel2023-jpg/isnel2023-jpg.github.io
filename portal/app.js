@@ -479,6 +479,7 @@ function vHoy(){
         ${GOAL_NEW?goalRow("Llamadas a leads nuevos",c.nw,GOAL_NEW,"Solo cuentan las que marcas con “Ya lo llamé” · incluye la base antigua · máximo 2 llamadas por lead al día"):""}
         ${GOAL_FU?goalRow("Follow-ups por llamada",c.fu,GOAL_FU,"Leads que ya contactaste antes · solo cuentan con “Ya lo llamé”"):""}
         ${GOAL_CHAT?goalRow(CFG.chatLabel||"Chats con clientes en inglés",c.chats,GOAL_CHAT,CFG.chatSub||`Se cuentan aparte, no suman a las llamadas · ${c.cn} nuevos · ${c.cf} follow-ups`):""}
+        ${ctGoalRows()}
         ${CONTENT.map(x=>goalRow(x.n,ct[x.k]||0,x.goal,x.sub,x.k)).join("")}
         ${SHOW_THEME?goalRow("Mensajes ABBA respondidos",d.abbaAnswered||0,Math.max(1,d.abbaAnswered||0),"Toca + por cada lead de ABBA que respondas","abbaAnswered"):""}
       </div>
@@ -1148,6 +1149,7 @@ function vGuia(){
     <tr><td>Llamadas a leads nuevos</td><td class="r">${GOAL_NEW}</td><td class="r">${GOAL_NEW*5}</td></tr>
     <tr><td>Follow-ups</td><td class="r">${GOAL_FU}</td><td class="r">${GOAL_FU*5}</td></tr>
     <tr><td>Chats con clientes en inglés</td><td class="r">${GOAL_CHAT}</td><td class="r">${GOAL_CHAT*5}</td></tr>
+    ${ctGuideRows()}
     ${LEGACY?`<tr><td>Historias + post Gaby</td><td class="r">3 + 1</td><td class="r">15 + 5</td></tr>
     <tr><td>Historias + post Ruiz</td><td class="r">3 + 1</td><td class="r">15 + 5</td></tr>
     <tr><td>Versículo ABBA</td><td class="r">1</td><td class="r">5</td></tr>
@@ -1794,6 +1796,31 @@ function ctPanel(){
     <div style="display:flex;flex-direction:column;gap:4px;margin-top:4px">${S.ct?metas:`<span class="muted">Cargando tus números de Trello…</span>`}</div>
     <div class="muted" style="font-size:.8rem"><a href="https://trello.com/b/j40ktBFt" target="_blank" rel="noopener">Tablero Posts</a> · <a href="https://trello.com/b/iPV0GS8a" target="_blank" rel="noopener">Tablero Historias</a></div>
   </section>`;
+}
+// Metas de contenido dentro de "Metas de hoy" (las cuenta Trello; no se marcan a mano)
+function ctGoalRows(){
+  const role=CFG.contentRole;if(!role)return "";
+  const k=today(),p=ctPlan(k),r=S.ct||{},s=r.santi||{},j=r.jacqueline||{},crea=role==="crea";
+  if(!S.ct)return goalRow(crea?"Contenido (Trello)":"Programación de contenido (Trello)",0,1,"Cargando tus números de Trello…");
+  const ah=ctAhead(r,k,!crea),defH=ah.reduce((x,y)=>x+y.nh,0),defP=ah.reduce((x,y)=>x+y.np,0),okAh=ah.filter(x=>x.dh>=CT_AHEAD&&x.dp>=CT_AHEAD).length;
+  const aheadTxt=ah.map(x=>`${x.n} ${Math.min(x.dh,x.dp)} d`).join(" · ");
+  return crea
+    ?`${p.historias.length?goalRow("Historias creadas hoy (con caption)",s.historias_hoy||0,CT_GOALS.historiasDia+Math.ceil(defH/5),`Gaby, Ruiz y Lion 3 · ABBA 2${defH?` · +${Math.ceil(defH/5)} para ponerte al día`:""} · las cuenta Trello`):""}
+      ${goalRow("Posts creados esta semana (con caption)",s.posts_semana||0,CT_GOALS.postsSemana+defP,`Por cuenta: 3 reels + 1 post${defP?` · +${defP} para ir adelantado`:""} · las cuenta Trello`)}
+      ${goalRow("Cuentas con 1 semana de contenido adelantado",okAh,CT_EMP.length,aheadTxt)}`
+    :`${p.historias.length?goalRow("Historias subidas o programadas hoy",j.historias_programadas_hoy||0,CT_GOALS.historiasDia,"Gaby, Ruiz y Lion 3 · ABBA 2 · las cuenta Trello"):""}
+      ${p.posts.length?goalRow("Posts programados hoy",j.posts_programados_hoy||0,p.posts.length,p.posts.map(x=>`${x.n} ${x.hora}`).join(" · ")):""}
+      ${goalRow("Cuentas con 1 semana programada",okAh,CT_EMP.length,aheadTxt)}`;
+}
+function ctGuideRows(){
+  const role=CFG.contentRole;if(!role)return "";
+  return role==="crea"
+    ?`<tr><td>Historias con caption (lunes a sábado)</td><td class="r">${CT_GOALS.historiasDia}</td><td class="r">${CT_GOALS.historiasDia*6}</td></tr>
+      <tr><td>Posts con caption (3 reels + 1 post por cuenta)</td><td class="r">—</td><td class="r">${CT_GOALS.postsSemana}</td></tr>
+      <tr><td>Ir 1 semana adelantado en contenido</td><td class="r" colspan="2">las ${CT_EMP.length} cuentas</td></tr>`
+    :`<tr><td>Subir o programar historias (lunes a sábado)</td><td class="r">${CT_GOALS.historiasDia}</td><td class="r">${CT_GOALS.historiasDia*6}</td></tr>
+      <tr><td>Programar posts (lunes, miércoles, viernes y domingo)</td><td class="r">${CT_EMP.length}</td><td class="r">${CT_GOALS.postsSemana}</td></tr>
+      <tr><td>Tener programada 1 semana adelante</td><td class="r" colspan="2">las ${CT_EMP.length} cuentas</td></tr>`;
 }
 
 // ---------- Crear orden ABBA Roses (Miami y Houston) ----------
