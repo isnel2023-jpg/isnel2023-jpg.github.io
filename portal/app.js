@@ -458,7 +458,9 @@ function vHoy(){
   const ws=weekStart(k),wk=sumTotal(salesBetween(ws,addDays(ws,6)));
   const ci=(d.checkins||[]).slice().sort((a,b)=>a.t-b.t);
   return `
+  ${teamPanel()}
   ${compPanel()}
+  ${aportePanel()}
   ${ctPanel()}
   ${PROPOSAL?proposalBanner():""}
   ${SHOW_THEME?`<section class="theme"><div class="day">${th.d}</div><div class="what">${dow(k)===0?th.w:"Contenido de hoy: "+th.w}</div><div class="how">${th.h}</div></section>`:""}
@@ -631,7 +633,7 @@ function orderRow(s){
   const isImg=(s.fileType||"").startsWith("image/");
   const file=s.fileId?(isImg?`<button type="button" class="btn sm ghost" style="padding:0;border:0" data-viewfile="${s.id}" aria-label="Ver orden de ${esc(s.client)}"><img class="thumb" data-blob="${esc(s.fileId)}" alt="Orden de ${esc(s.client)}"></button>`:`<button class="btn sm" type="button" data-viewfile="${s.id}">Ver PDF</button>`):"";
   const late=pend&&s.deliveryDay&&s.deliveryDay<today();
-  return `<div class="row ${pend?(late?"late":"due"):""}">${file}<div class="main"><div class="t">Orden ${esc(ordNo(s))} · ${esc(s.client)} · ${money(s.total)}</div>
+  return `<div class="row ${pend?(late?"late":"due"):""}">${file}<div class="main"><div class="t">Orden ${esc(ordNo(s))} · ${esc(s.client)} · ${money(s.total)}${sellerOf(s)?` <span class="pill">Vendió ${esc(sellerOf(s))}</span>`:""}</div>
     <div class="s">${esc(s.brand)}${s.product?" · "+esc(s.product):""} · entrega ${s.deliveryDay?relDay(s.deliveryDay):"sin fecha"}${s.delivered?" · entregada":""}</div>
     ${orderLine(s)?`<div class="s">${esc(orderLine(s))}</div>`:""}
     <div class="s" style="white-space:normal"><b>Total ${money(s.total)}</b> · ${pend?`pagó ${money(s.paid)} · falta ${money(s.total-s.paid)}`:`pagó ${money(s.paid)} completo · pagada ${relDay(s.paidDay)}${comm?` · +${money(comm)} comisión`:""}`}${(s.payments||[]).length>1?` · pagos: ${(s.payments||[]).map(p=>money(p.amount)+" "+relDay(dayKey(p.t))).join(", ")}`:""}</div>
@@ -783,7 +785,7 @@ No inventes datos que no aparezcan.${txt?"\n\nTexto de la orden:\n"+txt.slice(0,
     const phone=$("Phone").value.trim();
     if(!leadId&&digits(phone).length>=7){const m=Object.values(S.leads).find(l=>digits(l.phone)===digits(phone));if(m)leadId=m.id}
     const extras=$("Ext").value.split(",").map(x=>x.trim()).filter(Boolean).map(name=>({name}));
-    const s={id:uid(),leadId,orderNo,client:$("Client").value.trim(),phone,brand:$("Brand").value,product:$("Prod").value.trim(),
+    const s={id:uid(),sellerName:SHORT,leadId,orderNo,client:$("Client").value.trim(),phone,brand:$("Brand").value,product:$("Prod").value.trim(),
       natQty:Math.max(0,Math.round(nz($("Nat").value))),dyeQty:Math.max(0,Math.round(nz($("Dye").value))),extras,extrasAmt:nz($("ExtAmt").value),deliveryAmt:nz($("DelAmt").value),
       notes:$("Notes").value.trim(),orderText:($("Txt").value.trim()||pdfText||"").slice(0,4000),total,paid,status:full?"pagada":"pendiente",saleDay:k,paidDay:full?k:null,deliveryDay:$("Del").value||k,delivered:false,fileId,fileType,created:Date.now(),payments:paid?[{t:Date.now(),amount:paid}]:[],log:[{t:Date.now(),text:`Orden subida · ${money(total)} · pagado ${money(paid)}`}]};
     S.sales[s.id]=s;S.draft=null;
@@ -807,7 +809,7 @@ function vOrdenes(){
   return `
   ${cq.length?`<section class="panel" style="border-color:var(--warn)"><div class="panel-h"><h2>Confirma el pago</h2><span class="pill warn">${cq.length}</span></div>
     <p class="muted" style="margin:0">Estas órdenes ya llegaron a su fecha de entrega y no están pagadas completas. Cuando confirmes el pago completo, la comisión cuenta hoy.</p>
-    <div class="list">${cq.map(s=>`<div class="row due"><div class="main"><div class="t">Orden ${esc(ordNo(s))} · ${esc(s.client)} · ${money(s.total)}</div><div class="s">Entrega ${relDay(s.deliveryDay)} · total ${money(s.total)} · pagó ${money(s.paid)} · falta ${money(s.total-s.paid)}</div></div><div class="acts"><button class="btn ok sm" type="button" data-paidfull="${s.id}">Pagaron completo</button><button class="btn sm" type="button" data-pay="${s.id}">Abono parcial</button><button class="btn sm ghost" type="button" data-snooze="${s.id}">Todavía no</button></div></div>`).join("")}</div></section>`:""}
+    <div class="list">${cq.map(s=>`<div class="row due"><div class="main"><div class="t">Orden ${esc(ordNo(s))} · ${esc(s.client)} · ${money(s.total)}${sellerOf(s)?` <span class="pill">Vendió ${esc(sellerOf(s))}</span>`:""}</div><div class="s">Entrega ${relDay(s.deliveryDay)} · total ${money(s.total)} · pagó ${money(s.paid)} · falta ${money(s.total-s.paid)}</div></div><div class="acts"><button class="btn ok sm" type="button" data-paidfull="${s.id}">Pagaron completo</button><button class="btn sm" type="button" data-pay="${s.id}">Abono parcial</button><button class="btn sm ghost" type="button" data-snooze="${s.id}">Todavía no</button></div></div>`).join("")}</div></section>`:""}
   ${COMMISSION?`<div class="rule"><b>Comisión:</b> el ${PCT} se gana el día que el cliente paga el <b>total</b>. Si abonan hoy y pagan el resto el día de la entrega, la comisión cuenta ese día.</div>`:""}
   <section class="panel"><div class="panel-h"><h2>Subir orden</h2><span class="muted">Cada venta = una orden</span></div>${orderForm("of")}</section>
   <section class="panel">
@@ -1741,44 +1743,48 @@ function compPanel(){
 }
 
 // ---------- contenido (Trello vía n8n) y calendario rotativo de publicaciones ----------
-// Posts: lunes, miércoles, viernes y domingo en las 4 cuentas, cada una a una hora distinta,
-// y la hora de cada cuenta cambia de un día a otro y de una semana a la siguiente.
-// Historias: lunes a sábado, 3 por cuenta: 8–9 a. m., 12–1 p. m. y 5–6 p. m. (hora Miami).
+// Posts: lunes, miércoles, viernes y domingo en cada cuenta (3 reels + 1 post a la semana, siempre con caption),
+// cada cuenta a una hora distinta, y la hora de cada cuenta cambia de un día a otro y de una semana a la siguiente.
+// Historias: lunes a sábado. Gaby, Ruiz y Lion 3 al día (8–9 a. m., 12–1 p. m., 5–6 p. m.); ABBA 2 (8–9 a. m. y 5–6 p. m.). Hora Miami.
 const CT_URL="https://n8n.n8nainueva.com/webhook/contenido-metricas";
-// Cuentas activas (TikTok, Instagram y Facebook de cada una). Lion Systems se enciende cuando tenga sus redes.
-const CT_EMP=[["GABY","Gaby Flowers"],["ABBA","ABBA Roses"],["RUIZ","Ruiz Creationz"]];
+// Cuentas activas (TikTok, Instagram y Facebook de cada una) y cuántas historias van al día en cada una.
+const CT_EMP=[["GABY","Gaby Flowers"],["ABBA","ABBA Roses"],["RUIZ","Ruiz Creationz"],["LION","Lion Systems"]];
+const CT_STORIES={GABY:3,ABBA:2,RUIZ:3,LION:3};
+const CT_STORY_SLOTS={3:"8–9 a. m., 12–1 p. m. y 5–6 p. m.",2:"8–9 a. m. y 5–6 p. m."};
 const CT_SLOTS=["8:00 a. m.","12:00 p. m.","5:00 p. m.","7:00 p. m."];
 const CT_POST_DAYS=[1,3,5,0];
-const CT_GOALS={postsSemana:CT_POST_DAYS.length*CT_EMP.length,historiasDia:3*CT_EMP.length};
+const CT_POST_TYPE={1:"Reel",3:"Reel",5:"Reel",0:"Post"}; // 3 reels + 1 post a la semana por cuenta
+const CT_GOALS={postsSemana:CT_POST_DAYS.length*CT_EMP.length,historiasDia:CT_EMP.reduce((a,[c])=>a+(CT_STORIES[c]||3),0)};
 function ctPlan(k){
   const d=new Date(k+"T12:00:00Z"),dow=d.getUTCDay(),di=CT_POST_DAYS.indexOf(dow);
   const mon=new Date(d);mon.setUTCDate(d.getUTCDate()-((dow+6)%7));const w=Math.floor(mon.getTime()/6048e5);
-  const posts=di<0?[]:CT_EMP.map(([c,n],i)=>({c,n,hora:CT_SLOTS[(i+w+di)%CT_SLOTS.length]})).sort((a,b)=>CT_SLOTS.indexOf(a.hora)-CT_SLOTS.indexOf(b.hora));
-  return {dow,posts,historias:dow===0?[]:["8–9 a. m.","12–1 p. m.","5–6 p. m."]};
+  const posts=di<0?[]:CT_EMP.map(([c,n],i)=>({c,n,tipo:CT_POST_TYPE[dow],hora:CT_SLOTS[(i+w+di)%CT_SLOTS.length]})).sort((a,b)=>CT_SLOTS.indexOf(a.hora)-CT_SLOTS.indexOf(b.hora));
+  return {dow,posts,historias:dow===0?[]:CT_EMP.map(([c,n])=>({c,n,cant:CT_STORIES[c]||3}))};
 }
-// Días adelantado: cuántos días seguidos (desde mañana) alcanza lo que está listo y sin publicar.
-// Historias: 3 por día de lunes a sábado. Posts: 1 por día de post (lunes, miércoles, viernes y domingo).
+// Días adelantado: cuántos días seguidos (desde mañana) alcanza lo que está listo y sin publicar, por cuenta.
 const CT_AHEAD=7;
-const ctUse=(kind,k)=>{const dow=new Date(k+"T12:00:00Z").getUTCDay();return kind==="historias"?(dow===0?0:3):(CT_POST_DAYS.includes(dow)?1:0)};
-function ctDays(have,kind,k){let n=0,left=have;for(let i=1;i<=60;i++){const d=addDays(k,i),u=ctUse(kind,d);if(u>left)break;left-=u;if(u)n=i}return n} // solo cuenta hasta el último día que de verdad queda cubierto
-function ctNeed(have,kind,k){let need=0;for(let i=1;i<=CT_AHEAD;i++)need+=ctUse(kind,addDays(k,i));return Math.max(0,need-have)}
-function ctAhead(r,k){const a=r.adelanto||{};return CT_EMP.map(([c,n])=>{const x=a[c]||{historias:0,posts:0};return {c,n,h:x.historias||0,p:x.posts||0,dh:ctDays(x.historias||0,"historias",k),dp:ctDays(x.posts||0,"posts",k),nh:ctNeed(x.historias||0,"historias",k),np:ctNeed(x.posts||0,"posts",k)}})}
+const ctUse=(kind,k,c)=>{const dow=new Date(k+"T12:00:00Z").getUTCDay();return kind==="historias"?(dow===0?0:(CT_STORIES[c]||3)):(CT_POST_DAYS.includes(dow)?1:0)};
+function ctDays(have,kind,k,c){let n=0,left=have;for(let i=1;i<=60;i++){const d=addDays(k,i),u=ctUse(kind,d,c);if(u>left)break;left-=u;if(u)n=i}return n} // solo cuenta hasta el último día que de verdad queda cubierto
+function ctNeed(have,kind,k,c){let need=0;for(let i=1;i<=CT_AHEAD;i++)need+=ctUse(kind,addDays(k,i),c);return Math.max(0,need-have)}
+// prog=true: solo lo ya programado (meta de Jackeline); si no, todo lo listo (meta de Santi)
+function ctAhead(r,k,prog){const a=r.adelanto||{};return CT_EMP.map(([c,n])=>{const x=a[c]||{};const h=(prog?x.historias_prog:x.historias)||0,p=(prog?x.posts_prog:x.posts)||0;return {c,n,h,p,dh:ctDays(h,"historias",k,c),dp:ctDays(p,"posts",k,c),nh:ctNeed(h,"historias",k,c),np:ctNeed(p,"posts",k,c)}})}
 async function loadCt(){try{const r=await fetch(CT_URL,{cache:"no-store"});S.ct=await r.json();const a=document.activeElement;if(S.tab==="hoy"&&!(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName))&&!layer.innerHTML)render()}catch(e){S.ct=null}}
 function ctPanel(){
   const role=CFG.contentRole;if(!role)return "";
-  const k=today(),p=ctPlan(k),r=S.ct||{},s=r.santi||{},j=r.jacqueline||{};
+  const k=today(),p=ctPlan(k),r=S.ct||{},s=r.santi||{},j=r.jacqueline||{},crea=role==="crea";
   const bar=(v,g)=>`<b class="num">${v||0}/${g}</b> <span class="pill ${(v||0)>=g?"on":"warn"}">${Math.min(100,Math.round((v||0)/g*100))}%</span>`;
-  const ah=ctAhead(r,k),defH=ah.reduce((x,y)=>x+y.nh,0),defP=ah.reduce((x,y)=>x+y.np,0);
+  const ah=ctAhead(r,k,!crea),defH=ah.reduce((x,y)=>x+y.nh,0),defP=ah.reduce((x,y)=>x+y.np,0);
   const goalH=CT_GOALS.historiasDia+Math.ceil(defH/5),goalP=CT_GOALS.postsSemana+defP;
-  const aheadRows=`<div style="display:flex;flex-direction:column;gap:2px;font-size:.9rem">${ah.map(x=>`<div><b>${esc(x.n)}:</b> <span class="pill ${x.dh>=CT_AHEAD?"on":"warn"}">historias ${x.dh} d</span> <span class="pill ${x.dp>=CT_AHEAD?"on":"warn"}">posts ${x.dp} d</span>${x.nh||x.np?` <span class="muted">faltan ${x.nh} historias y ${x.np} posts para la semana</span>`:" ✅"}</div>`).join("")}</div>`;
-  const metas=role==="crea"
-    ?`<div><b>Meta: ir siempre ${CT_AHEAD} días adelantado en cada cuenta.</b></div>${aheadRows}
+  const aheadRows=`<div style="display:flex;flex-direction:column;gap:2px;font-size:.9rem">${ah.map(x=>`<div><b>${esc(x.n)}:</b> <span class="pill ${x.dh>=CT_AHEAD?"on":"warn"}">historias ${x.dh} d</span> <span class="pill ${x.dp>=CT_AHEAD?"on":"warn"}">posts ${x.dp} d</span>${x.nh||x.np?` <span class="muted">faltan ${x.nh} historias y ${x.np} posts ${crea?"creados":"programados"} para la semana</span>`:" ✅"}</div>`).join("")}</div>`;
+  const metas=crea
+    ?`<div><b>Meta: ir siempre ${CT_AHEAD} días adelantado en cada cuenta.</b> Todo con su caption: cada semana, por cuenta, 3 reels y 1 post.</div>${aheadRows}
       <div>Historias creadas hoy: ${bar(s.historias_hoy,goalH)} <span class="muted">${defH?`(${CT_GOALS.historiasDia} del día + ${Math.ceil(defH/5)} para ponerte al día)`:"(ya vas adelantado: solo reponer)"}</span></div>
       <div>Posts creados esta semana: ${bar(s.posts_semana,goalP)} <span class="muted">${defP?`(${CT_GOALS.postsSemana} de la semana + ${defP} para ir adelantado)`:""}</span></div>`
-    :`${p.historias.length?`<div>Historias programadas hoy: ${bar(j.historias_programadas_hoy,CT_GOALS.historiasDia)}</div>`:""}${p.posts.length?`<div>Posts programados hoy: ${bar(j.posts_programados_hoy,p.posts.length)}</div>`:""}<div class="muted">Publicados esta semana: ${j.posteados_semana||0}</div>${aheadRows}`;
-  return `<section class="panel"><div class="panel-h"><h2>📲 Contenido de hoy</h2><span class="muted">${role==="crea"?"Tú creas el contenido":"Tú programas y subes el contenido"}</span></div>
-    ${p.posts.length?`<div><b>Posts de hoy (hora Miami):</b> ${p.posts.map(x=>`${esc(x.n)} ${x.hora}`).join(" · ")}</div>`:`<div class="muted">Hoy no hay posts (se publica lunes, miércoles, viernes y domingo).</div>`}
-    ${p.historias.length?`<div><b>Historias (hora Miami):</b> 3 por cuenta, de 8 a 9 a. m., de 12 a 1 p. m. y de 5 a 6 p. m. · ${CT_GOALS.historiasDia} en total</div>`:`<div class="muted">Los domingos no hay historias.</div>`}
+    :`${p.historias.length?`<div>Historias subidas o programadas hoy: ${bar(j.historias_programadas_hoy,CT_GOALS.historiasDia)}</div>`:""}${p.posts.length?`<div>Posts programados hoy: ${bar(j.posts_programados_hoy,p.posts.length)}</div>`:""}<div class="muted">Publicados esta semana: ${j.posteados_semana||0}</div>
+      <div><b>Meta: tener programado lo de los próximos ${CT_AHEAD} días en cada cuenta.</b></div>${aheadRows}`;
+  return `<section class="panel"><div class="panel-h"><h2>📲 Contenido de hoy</h2><span class="muted">${crea?"Tú creas el contenido y sus captions":"Tú programas y subes el contenido"}</span></div>
+    ${p.posts.length?`<div><b>Posts de hoy (hora Miami):</b> ${p.posts.map(x=>`${esc(x.n)} ${x.tipo.toLowerCase()} ${x.hora}`).join(" · ")}</div>`:`<div class="muted">Hoy no hay posts (se publica lunes, miércoles, viernes y domingo).</div>`}
+    ${p.historias.length?`<div><b>Historias (hora Miami):</b> ${p.historias.map(x=>`${esc(x.n)} ${x.cant} (${CT_STORY_SLOTS[x.cant]})`).join(" · ")} · ${CT_GOALS.historiasDia} en total</div>`:`<div class="muted">Los domingos no hay historias.</div>`}
     <div style="display:flex;flex-direction:column;gap:4px;margin-top:4px">${S.ct?metas:`<span class="muted">Cargando tus números de Trello…</span>`}</div>
     <div class="muted" style="font-size:.8rem"><a href="https://trello.com/b/j40ktBFt" target="_blank" rel="noopener">Tablero Posts</a> · <a href="https://trello.com/b/iPV0GS8a" target="_blank" rel="noopener">Tablero Historias</a></div>
   </section>`;
@@ -2029,7 +2035,7 @@ function bindAbba() {
       const ids = {};
       for (const [k, f] of Object.entries(files)) { try { const r = await S.assets.upload(f); ids[k] = r.id; } catch (e) {} }
       const T = abTotals(d), tot = T.total - T.propina, paid = Math.min(T.abonado, tot), k = today(), now = Date.now(), full = paid >= tot;
-      const s = { id: uid(), leadId: "", orderNo: num, client: [d.cliente, cliLabel].filter(Boolean).join(" · "), phone: d.telefono || "", brand: "ABBA Roses",
+      const s = { id: uid(), sellerName: SHORT, leadId: "", orderNo: num, client: [d.cliente, cliLabel].filter(Boolean).join(" · "), phone: d.telefono || "", brand: "ABBA Roses",
         product: `${d.cantidad} ${(d.flores || "rosas").toLowerCase()} ${String(d.color || "").toLowerCase()} · papel ${String(d.papel || "").toLowerCase()}${d.ciudad === "houston" ? " · Houston" : ""}`,
         natQty: nz(d.nat), dyeQty: nz(d.dye), extras: T.L.filter((x) => x.tipo === "extra").map((x) => ({ name: x.c })), extrasAmt: T.extras, deliveryAmt: T.delivery,
         notes: abFila(d, out.st, num, cliLabel).notas, orderText: st.txt.slice(0, 4000), total: tot, paid, status: full ? "pagada" : "pendiente", saleDay: k, paidDay: full ? k : null,
@@ -2048,9 +2054,48 @@ function bindAbba() {
   });
 }
 
+// ---------- meta del equipo, aporte semanal para la reunión y vendedor de cada orden ----------
+const SELLERS = { santi: "Santi", "abba-santi": "Santi", "ruiz-1": "Jackeline", "abba-jackeline": "Jackeline" };
+const sellerOf = (s) => s && (s.sellerName || SELLERS[s.by || (s.by === undefined && CFG.legacyOwner) || ""] || "");
+async function loadTeam(){try{S.team=await P.call("/equipo",{raw:true});const a=document.activeElement;if(S.tab==="hoy"&&!(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName))&&!layer.innerHTML)render()}catch(e){}}
+function teamPanel(){
+  const t=S.team;if(!t||!t.empresas)return "";
+  const pct=(v,g)=>Math.min(100,Math.round(v/g*100));
+  const next=t.niveles.find(n=>t.total<n.at);
+  return `<section class="panel"><div class="panel-h"><h2>🎯 ${esc(t.name)} · ${fmtMonth(t.month)}</h2><span class="muted">${t.active?"En conjunto entre las 3 empresas":"Empieza en diciembre"}</span></div>
+    <div class="comp-rows">${t.empresas.map(e=>`<div class="comp-row"><span class="comp-pos">${e.total>=e.goal?"✅":"·"}</span><span class="comp-name">${esc(e.name)}<small class="muted">${e.orders} órdenes</small></span><span class="comp-bar"><i style="width:${pct(e.total,e.goal)}%"></i></span><b class="num">${money(e.total)} <span class="muted" style="font-weight:400">/ ${money(e.goal)}</span></b></div>`).join("")}</div>
+    <div style="font-size:1.05rem"><b>Entre las 3: ${money(t.total)}</b> de ${money(t.goal)}</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">${t.niveles.map(n=>`<span class="pill ${t.total>=n.at?"on":""}">${money(n.at)} → ${esc(n.label)}</span>`).join("")}</div>
+    <div class="muted" style="font-size:.8rem">${t.ganado?`¡Van ganando: <b>${esc(t.ganado.label)}</b>!`:""}${next?` Faltan <b>${money(next.at-t.total)}</b> para ${esc(next.label.toLowerCase())}.`:""} Los bonos no se suman: vale el más alto alcanzado.</div>
+  </section>`;
+}
+// Aporte para la reunión del lunes (4 a 8 p. m.): ideas, estrategias y mejoras de la semana
+function aporteMeeting(){const k=today(),d=new Date(k+"T12:00:00Z"),dow=d.getUTCDay();const h=new Date(Date.now()+(CFG.tzOffsetHours||-5)*3600e3).getUTCHours();return dow===1&&h<20?k:addDays(k,((8-dow)%7)||7)}
+const aporteFor=(r)=>Object.values(S.days).map(d=>d&&d.aporte).find(a=>a&&a.reunion===r&&a.sentAt);
+function aportePanel(){
+  if(!CFG.weeklyContribution)return "";
+  const r=aporteMeeting(),a=aporteFor(r);
+  return `<section class="panel"><div class="panel-h"><h2>📋 Aporte para la reunión del lunes ${fmtDay(r)}</h2><span class="muted">Reunión de 4 a 8 p. m.</span></div>
+    ${a?`<div class="banner">✅ Ya mandaste tu aporte ${fmtWhen(a.sentAt)}.</div><div style="white-space:pre-wrap">${esc(a.text)}</div>`
+    :`<p style="margin:0">Trae algo para nutrir la reunión: qué mejorar, una estrategia de venta, algo que viste que funciona, una idea de contenido…</p>
+      <textarea id="apTxt" rows="4" style="width:100%" placeholder="1. Lo que noté esta semana…&#10;2. Lo que propongo…">${esc(S.apDraft||"")}</textarea>
+      <div><button class="btn pri" type="button" data-act="sendAporte">Enviar aporte a Isnel</button></div>`}
+  </section>`;
+}
+function bindAporte(){
+  const t=document.getElementById("apTxt");if(t)t.oninput=()=>{S.apDraft=t.value};
+  view.querySelectorAll('[data-act="sendAporte"]').forEach(b=>b.onclick=async()=>{
+    const txt=(document.getElementById("apTxt")||{}).value||"";if(txt.trim().length<20){toast("Escribe tu aporte completo antes de enviarlo.");return}
+    const r=aporteMeeting();b.disabled=true;b.textContent="Enviando…";
+    try{await P.mcp.callTool("Gmail","send_message",{to:[ADMIN_EMAIL],subject:`📋 Aporte para la reunión del lunes ${fmtDay(r)} · ${NAME}`,body:`Aporte de ${NAME} (${PT}) para la reunión del lunes ${fmtDay(r)}:\n\n${txt.trim()}`})}
+    catch(e){b.disabled=false;b.textContent="Enviar aporte a Isnel";toast("No se pudo enviar. Revisa tu internet.");return}
+    const d={...dayDoc(today())};d.aporte={reunion:r,text:txt.trim(),sentAt:Date.now()};S.apDraft="";await saveDay(d);toast("Aporte enviado a Isnel")});
+}
+
 // ---------- binding ----------
 async function copy(text){try{await navigator.clipboard.writeText(text);toast("Copiado");return true}catch(e){toast("Selecciona el texto y cópialo a mano");return false}}
 function bind(){
+  bindAporte();
   if(S.tab==="crear")bindCrear();
   view.querySelectorAll("[data-lead]").forEach(e=>{if(e.tagName==="FORM")return;e.onclick=(ev)=>{if(ev.target.closest("input,button"))return;openLead(e.dataset.lead)};e.onkeydown=(ev)=>{if(ev.key==="Enter")openLead(e.dataset.lead)}});
   view.querySelectorAll("[data-openlead]").forEach(b=>b.onclick=()=>openLead(b.dataset.openlead));
@@ -2147,6 +2192,7 @@ render();
   }
   bootHist(db);
   loadComp();setInterval(loadComp,5*6e4);
+  loadTeam();setInterval(loadTeam,5*6e4);
   if(CFG.contentRole){loadCt();setInterval(loadCt,10*6e4)}
   db.collection("months").onSnapshot(s=>{const m={};s.docs.forEach(d=>m[d.id]=d.data());S.months=m;if(S.tab==="resumen")render()},()=>{});
   try{await db.collection("visits").doc(today()).set({t:Date.now()})}

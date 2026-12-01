@@ -8,6 +8,15 @@
   const when = (t) => new Date(t).toLocaleString("es", { dateStyle: "short", timeStyle: "short" });
   const api = (p, o) => Lion.call(p, Object.assign({ raw: true }, o || {}));
   // tablero de la competencia semanal (lo calcula el servidor)
+  async function paintTeam() {
+    const el = document.getElementById("aTeam"); if (!el) return;
+    let t; try { t = await api("/equipo"); } catch (e) { return; }
+    const pct = (v, g) => Math.min(100, Math.round((v / g) * 100)), next = t.niveles.find((n) => t.total < n.at);
+    el.innerHTML = `<section class="panel"><div class="panel-h"><h2>🎯 ${esc(t.name)} · ${esc(t.month)}</h2><span class="muted">${t.active ? "En conjunto entre las 3 empresas" : "Empieza en diciembre"}</span></div>
+      <div class="comp-rows">${t.empresas.map((e) => `<div class="comp-row"><span class="comp-pos">${e.total >= e.goal ? "✅" : "·"}</span><span class="comp-name">${esc(e.name)}<small class="muted">${e.orders} órdenes</small></span><span class="comp-bar"><i style="width:${pct(e.total, e.goal)}%"></i></span><b class="num">${money(e.total)} / ${money(e.goal)}</b></div>`).join("")}</div>
+      <div><b>Entre las 3: ${money(t.total)}</b> de ${money(t.goal)}${t.ganado ? ` · van ganando <b>${esc(t.ganado.label)}</b>` : ""}${next ? ` · faltan ${money(next.at - t.total)} para ${esc(next.label.toLowerCase())}` : ""}</div>
+      <p class="muted" style="margin:0;font-size:.85rem">Niveles: ${t.niveles.map((n) => `${money(n.at)} → ${esc(n.label)}`).join(" · ")}. No se suman: vale el más alto. El bono es para cada vendedor.</p></section>`;
+  }
   async function paintComp() {
     const el = document.getElementById("aComp"); if (!el) return;
     let r; try { r = await api("/competencia"); } catch (e) { return; }
@@ -52,6 +61,7 @@
         <div class="acts" style="flex-direction:row;flex-wrap:wrap"><button class="btn sm pri" type="button" data-openm="${esc(x.portal)}|${esc(x.id)}">Ver su portal</button><button class="btn sm" type="button" data-medit="${esc(x.id)}">Metas y ajustes</button>
         <button class="btn sm" type="button" data-mpw="${esc(x.id)}">Cambiar contraseña</button><button class="btn sm ghost" type="button" data-mact="${esc(x.id)}">${x.active ? "Desactivar" : "Activar"}</button></div></div>`; };
     body.innerHTML = `
+    <div id="aTeam">${(setTimeout(paintTeam, 0), "")}</div>
     <div id="aComp">${(setTimeout(paintComp, 0), "")}</div>
     <section class="panel"><div class="panel-h"><h2>Empresas y colaboradores</h2><button class="btn sm pri" type="button" data-newp>+ Nueva empresa</button></div>
       <p class="muted" style="margin:0">Cada empresa tiene su portal. Sus colaboradores comparten los leads y las órdenes; cada uno entra con su propia contraseña y tiene sus propias metas, turno y comisión.</p>
@@ -285,25 +295,26 @@
   // ---- contenido: calendario rotativo (mismo cálculo que el portal de cada colaborador) ----
   const CT_URL = "https://n8n.n8nainueva.com/webhook/contenido-metricas";
   // cuentas activas (TikTok, Instagram y Facebook de cada una); Lion Systems se agrega cuando tenga sus redes
-  const CT_EMP = [["GABY", "Gaby Flowers"], ["ABBA", "ABBA Roses"], ["RUIZ", "Ruiz Creationz"]];
+  const CT_EMP = [["GABY", "Gaby Flowers"], ["ABBA", "ABBA Roses"], ["RUIZ", "Ruiz Creationz"], ["LION", "Lion Systems"]];
+  const CT_STORIES = { GABY: 3, ABBA: 2, RUIZ: 3, LION: 3 }, CT_POST_TYPE = { 1: "Reel", 3: "Reel", 5: "Reel", 0: "Post" };
   const CT_SLOTS = ["8:00 a. m.", "12:00 p. m.", "5:00 p. m.", "7:00 p. m."], CT_POST_DAYS = [1, 3, 5, 0];
-  const CT_GOALS = { postsSemana: CT_POST_DAYS.length * CT_EMP.length, historiasDia: 3 * CT_EMP.length };
+  const CT_GOALS = { postsSemana: CT_POST_DAYS.length * CT_EMP.length, historiasDia: CT_EMP.reduce((a, [c]) => a + (CT_STORIES[c] || 3), 0) };
   const DOWN = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
   function ctSlot(k, i) { const d = new Date(k + "T12:00:00Z"), dow = d.getUTCDay(), di = CT_POST_DAYS.indexOf(dow); if (di < 0) return null; const mon = new Date(d); mon.setUTCDate(d.getUTCDate() - ((dow + 6) % 7)); return CT_SLOTS[(i + Math.floor(mon.getTime() / 6048e5) + di) % CT_SLOTS.length]; }
   function ctCalendar() {
     const el = document.getElementById("ctCal"); if (!el) return;
     const t = new Date(new Date().toLocaleString("en-US", { timeZone: "America/New_York" })), base = new Date(Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()));
     const days = []; for (let i = 0; i < 14 && days.length < 8; i++) { const d = new Date(base); d.setUTCDate(base.getUTCDate() + i); const k = d.toISOString().slice(0, 10); if (CT_POST_DAYS.includes(d.getUTCDay())) days.push(k); }
-    el.innerHTML = `<div class="scroll"><table class="t"><thead><tr><th>Posts (hora Miami)</th>${CT_EMP.map(([, n]) => `<th>${esc(n)}</th>`).join("")}</tr></thead><tbody>${days.map((k) => `<tr><td>${DOWN[new Date(k + "T12:00:00Z").getUTCDay()]} ${k.slice(8, 10)}/${k.slice(5, 7)}</td>${CT_EMP.map((_, i) => `<td class="mono">${ctSlot(k, i)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
-      <p class="muted" style="margin:4px 0 0">Historias: lunes a sábado, 3 por cuenta: de 8 a 9 a. m., de 12 a 1 p. m. y de 5 a 6 p. m. (hora Miami). Cada cuenta publica en TikTok, Instagram y Facebook. Las horas de los posts rotan: ninguna cuenta repite hora el mismo día y cada semana cambian.</p>`;
+    el.innerHTML = `<div class="scroll"><table class="t"><thead><tr><th>Posts (hora Miami)</th>${CT_EMP.map(([, n]) => `<th>${esc(n)}</th>`).join("")}</tr></thead><tbody>${days.map((k) => `<tr><td>${DOWN[new Date(k + "T12:00:00Z").getUTCDay()]} ${k.slice(8, 10)}/${k.slice(5, 7)} · ${CT_POST_TYPE[new Date(k + "T12:00:00Z").getUTCDay()]}</td>${CT_EMP.map((_, i) => `<td class="mono">${ctSlot(k, i)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+      <p class="muted" style="margin:4px 0 0">Cada cuenta: 3 reels (lunes, miércoles y viernes) y 1 post (domingo) a la semana, con caption. Historias de lunes a sábado: Gaby, Ruiz y Lion 3 al día (8–9 a. m., 12–1 p. m. y 5–6 p. m.); ABBA 2 (8–9 a. m. y 5–6 p. m.). Hora Miami. Cada cuenta publica en TikTok, Instagram y Facebook. Las horas de los posts rotan: ninguna cuenta repite hora el mismo día y cada semana cambian.</p>`;
   }
-  const ctUse = (kind, k) => { const dow = new Date(k + "T12:00:00Z").getUTCDay(); return kind === "historias" ? (dow === 0 ? 0 : 3) : (CT_POST_DAYS.includes(dow) ? 1 : 0); };
+  const ctUse = (kind, k, c) => { const dow = new Date(k + "T12:00:00Z").getUTCDay(); return kind === "historias" ? (dow === 0 ? 0 : (CT_STORIES[c] || 3)) : (CT_POST_DAYS.includes(dow) ? 1 : 0); };
   const ctAdd = (k, n) => { const d = new Date(k + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
-  function ctDays(have, kind, k) { let n = 0, left = have; for (let i = 1; i <= 60; i++) { const u = ctUse(kind, ctAdd(k, i)); if (u > left) break; left -= u; if (u) n = i; } return n; }
-  function ctNeed(have, kind, k) { let need = 0; for (let i = 1; i <= 7; i++) need += ctUse(kind, ctAdd(k, i)); return Math.max(0, need - have); }
+  function ctDays(have, kind, k, c) { let n = 0, left = have; for (let i = 1; i <= 60; i++) { const u = ctUse(kind, ctAdd(k, i), c); if (u > left) break; left -= u; if (u) n = i; } return n; }
+  function ctNeed(have, kind, k, c) { let need = 0; for (let i = 1; i <= 7; i++) need += ctUse(kind, ctAdd(k, i), c); return Math.max(0, need - have); }
   function ctAheadRows(r) {
     const t = new Date(new Date().toLocaleString("en-US", { timeZone: "America/New_York" })), k = new Date(Date.UTC(t.getFullYear(), t.getMonth(), t.getDate())).toISOString().slice(0, 10), a = r.adelanto || {};
-    return CT_EMP.map(([c, n]) => { const x = a[c] || {}, h = x.historias || 0, p = x.posts || 0, dh = ctDays(h, "historias", k), dp = ctDays(p, "posts", k), nh = ctNeed(h, "historias", k), np = ctNeed(p, "posts", k);
+    return CT_EMP.map(([c, n]) => { const x = a[c] || {}, h = x.historias || 0, p = x.posts || 0, dh = ctDays(h, "historias", k, c), dp = ctDays(p, "posts", k, c), nh = ctNeed(h, "historias", k, c), np = ctNeed(p, "posts", k, c);
       return `<tr><td>${esc(n)}</td><td class="r"><span class="pill ${dh >= 7 ? "on" : "warn"}">${dh} d</span> <span class="muted">${h} listas</span></td><td class="r"><span class="pill ${dp >= 7 ? "on" : "warn"}">${dp} d</span> <span class="muted">${p} listos</span></td><td>${nh || np ? `${nh} historias · ${np} posts` : "✅ al día"}</td></tr>`; }).join("");
   }
   async function contenido() {
