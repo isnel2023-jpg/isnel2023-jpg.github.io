@@ -1057,10 +1057,14 @@ function vReporte(){
   </section>`;
   return isSun?weekly+daily:daily+weekly;
 }
+const PAYCUT=CFG.payCut||{};
+const prevMk=(m)=>{const [y,mm]=m.split("-").map(Number);return mm===1?`${y-1}-12`:`${y}-${String(mm-1).padStart(2,"0")}`};
+const lastPayT=(s)=>Math.max(0,...(s.payments||[]).map(p=>p.t||0));
+function cutAdjust(rows,m){const c=PAYCUT[m],pm=prevMk(m),cp=PAYCUT[pm];let out=c?rows.filter(s=>lastPayT(s)<c):rows;if(cp)out=out.concat(paidBetween(pm+"-01",pm+"-31").filter(s=>lastPayT(s)>=cp));return out}
 function vResumen(){
   if(S.months[S.month])return vResumenCerrado(S.months[S.month])+monthsCompare();
   const m=S.month,a=m+"-01",b=m+"-31";
-  const paid=paidBetween(a,b);
+  const paid=cutAdjust(paidBetween(a,b),m);
   const sold=salesBetween(a,b),st=productStats(sold);
   const pend=orders().filter(s=>s.status!=="pagada"&&COMMISSION_BRANDS.includes(s.brand));
   const comm=paid.reduce((x,s)=>x+commissionOf(s),0),commPend=pend.reduce((x,s)=>x+commPendOf(s),0);
