@@ -1058,6 +1058,7 @@ function vReporte(){
   return isSun?weekly+daily:daily+weekly;
 }
 const PAYCUT=CFG.payCut||{};
+const basePayFor=(m)=>(CFG.basePayByMonth&&CFG.basePayByMonth[m]!=null)?CFG.basePayByMonth[m]:BASE_PAY;
 const prevMk=(m)=>{const [y,mm]=m.split("-").map(Number);return mm===1?`${y-1}-12`:`${y}-${String(mm-1).padStart(2,"0")}`};
 const lastPayT=(s)=>Math.max(0,...(s.payments||[]).map(p=>p.t||0));
 function cutAdjust(rows,m){const c=PAYCUT[m],pm=prevMk(m),cp=PAYCUT[pm];let out=c?rows.filter(s=>lastPayT(s)<c):rows;if(cp)out=out.concat(paidBetween(pm+"-01",pm+"-31").filter(s=>lastPayT(s)>=cp));return out}
@@ -1102,9 +1103,9 @@ function vResumen(){
       <div class="stat"><span class="lbl">Por cobrar (${esc(COMMISSION_BRANDS.join(", "))})</span><b>${money(commPend/COMMISSION)}</b><span class="muted">total de ${pend.length} órdenes sin pagar completo (ya abonaron ${money(commPend/COMMISSION-pend.reduce((x,s)=>x+(s.total-s.paid),0))})</span></div>
       <div class="stat hl"><span class="lbl">${PCT} ganado</span><b>${money(comm)}</b></div>
       <div class="stat"><span class="lbl">${PCT} por cobrar</span><b>${money(commPend)}</b><span class="muted">cuando paguen completo</span></div>`:""}
-      <div class="stat"><span class="lbl">Sueldo base</span><b>${money(BASE_PAY)}</b></div>
+      <div class="stat"><span class="lbl">Sueldo base</span><b>${money(basePayFor(m))}</b></div>
       ${BONUS?`<div class="stat${st.total>=BONUS.goal?" hl":""}"><span class="lbl">Bono por llegar a ${money(BONUS.goal)}</span><b>${money(bonusOf(st.total))}</b><span class="muted">${st.total>=BONUS.goal?"¡Meta lograda!":"Te faltan "+money(BONUS.goal-st.total)+" para ganar "+money(BONUS.amount)}</span></div>`:""}
-      <div class="stat hl"><span class="lbl">Total a pagar</span><b>${money(BASE_PAY+comm+bonusOf(st.total))}</b><span class="muted">sueldo base${COMMISSION?" + "+PCT+" ganado":""}${BONUS?" + bono si llegas a la meta":""}</span></div>
+      <div class="stat hl"><span class="lbl">Total a pagar</span><b>${money(basePayFor(m)+comm+bonusOf(st.total))}</b><span class="muted">sueldo base${COMMISSION?" + "+PCT+" ganado":""}${BONUS?" + bono si llegas a la meta":""}</span></div>
     </div>
   </section>
   ${PROPOSAL&&S.month===today().slice(0,7)?proposalPanel():""}
