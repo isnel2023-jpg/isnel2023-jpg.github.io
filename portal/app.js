@@ -18,6 +18,7 @@ const GOAL_NEW = CFG.goals.newCalls, GOAL_FU = CFG.goals.followUps, GOAL_CHAT = 
 const LEGACY = CFG.legacyTexts===true;
 const ME = CFG.__member||null, LEGO = CFG.legacyOwner||null;
 const MINE = x=>!ME||(((x&&x.by)||LEGO)===ME);
+const COMM_OK = s=>!CFG.commissionFrom||((s&&s.saleDay)||"")>=CFG.commissionFrom; // órdenes que dan comisión
 const PT = CFG.portalTitle || ("Portal de "+(CFG.shortName||CFG.displayName));
 const PCT = (Math.round(COMMISSION*1000)/10)+"%";
 const BONUS = CFG.bonus && CFG.bonus.amount ? CFG.bonus : null;
@@ -263,7 +264,7 @@ const orders = ()=>Object.values(S.sales).filter(s=>s.status!=="cancelada"); // 
 const cancelled = (a,b)=>Object.values(S.sales).filter(s=>s.status==="cancelada"&&(!a||inRange(s.cancelDay,a,b))).sort((x,y)=>(y.cancelT||0)-(x.cancelT||0));
 function ordersCreatedOn(k){return salesBetween(k,k)}
 function ordersPaidOn(k){return paidBetween(k,k)}
-function commissionOf(s){return MINE(s)&&COMMISSION_BRANDS.includes(s.brand)?s.total*COMMISSION:0}
+function commissionOf(s){return MINE(s)&&COMM_OK(s)&&COMMISSION_BRANDS.includes(s.brand)?s.total*COMMISSION:0}
 function inRange(k,a,b){return !!k&&k>=a&&k<=b}
 // Extras añadidos después (s.addons): cada uno suma en ventas el día en que se añadió.
 const addSum=arr=>arr.reduce((x,e)=>x+(e.amount||0),0);
@@ -288,7 +289,7 @@ function paidBetween(a,b){
     if(baseIn||setl.length)out.push({...s,_full:s.total,total:amt});});
   return out;
 }
-function commPendOf(s){if(!MINE(s)||s.status==="pagada")return 0;const amt=s.paidDay?addSum((s.addons||[]).filter(e=>e.sep&&!e.settledDay)):s.total;return COMMISSION_BRANDS.includes(s.brand)?amt*COMMISSION:0}
+function commPendOf(s){if(!MINE(s)||!COMM_OK(s)||s.status==="pagada")return 0;const amt=s.paidDay?addSum((s.addons||[]).filter(e=>e.sep&&!e.settledDay)):s.total;return COMMISSION_BRANDS.includes(s.brand)?amt*COMMISSION:0}
 function sumTotal(arr){return arr.reduce((x,s)=>x+(s.total||0),0)}
 function productStats(arr){
   const r={orders:arr.filter(s=>!s._addonOnly).length,total:0,nat:0,dye:0,extrasAmt:0,extrasCount:0,delivery:0,deliveries:0,byBrand:{}};
@@ -1069,7 +1070,7 @@ function vResumen(){
   const paid=cutAdjust(paidBetween(a,b),m);
   const movedOut=PAYCUT[m]?paidBetween(a,b).filter(s=>lastPayT(s)>=PAYCUT[m]):[],movedComm=movedOut.reduce((x,s)=>x+commissionOf(s),0);
   const sold=salesBetween(a,b),st=productStats(sold);
-  const pend=orders().filter(s=>s.status!=="pagada"&&COMMISSION_BRANDS.includes(s.brand));
+  const pend=orders().filter(s=>s.status!=="pagada"&&COMM_OK(s)&&COMMISSION_BRANDS.includes(s.brand));
   const comm=paid.reduce((x,s)=>x+commissionOf(s),0),commPend=pend.reduce((x,s)=>x+commPendOf(s),0);
   const dayKeys=Object.keys(S.days).filter(k=>k.startsWith(m)).sort().reverse();
   const months=[...new Set([...Object.keys(S.months),today().slice(0,7),...Object.keys(S.days).map(k=>k.slice(0,7)),...orders().map(s=>(s.paidDay||s.saleDay||"").slice(0,7)).filter(Boolean)])].sort().reverse();
