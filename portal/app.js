@@ -1773,7 +1773,8 @@ function ctPlan(k){
   return {dow,posts,historias:dow===0?[]:CT_EMP.map(([c,n])=>({c,n,cant:CT_STORIES[c]||3}))};
 }
 // Días adelantado: cuántos días seguidos (desde mañana) alcanza lo que está listo y sin publicar, por cuenta.
-const CT_AHEAD=7;
+const CT_AHEAD=CFG.contentRole==="crea"?14:7; // quien crea va 2 semanas adelantado; quien programa, 1
+const CT_AHEAD_TXT=CT_AHEAD===14?"2 semanas":"1 semana";
 const ctUse=(kind,k,c)=>{const dow=new Date(k+"T12:00:00Z").getUTCDay();return kind==="historias"?(dow===0?0:(CT_STORIES[c]||3)):(CT_POST_DAYS.includes(dow)?1:0)};
 function ctDays(have,kind,k,c){let n=0,left=have;for(let i=1;i<=60;i++){const d=addDays(k,i),u=ctUse(kind,d,c);if(u>left)break;left-=u;if(u)n=i}return n} // solo cuenta hasta el último día que de verdad queda cubierto
 function ctNeed(have,kind,k,c){let need=0;for(let i=1;i<=CT_AHEAD;i++)need+=ctUse(kind,addDays(k,i),c);return Math.max(0,need-have)}
@@ -1786,9 +1787,9 @@ function ctPanel(){
   const bar=(v,g)=>`<b class="num">${v||0}/${g}</b> <span class="pill ${(v||0)>=g?"on":"warn"}">${Math.min(100,Math.round((v||0)/g*100))}%</span>`;
   const ah=ctAhead(r,k,!crea),defH=ah.reduce((x,y)=>x+y.nh,0),defP=ah.reduce((x,y)=>x+y.np,0);
   const goalH=CT_GOALS.historiasDia+Math.ceil(defH/5),goalP=CT_GOALS.postsSemana+defP;
-  const aheadRows=`<div style="display:flex;flex-direction:column;gap:2px;font-size:.9rem">${ah.map(x=>`<div><b>${esc(x.n)}:</b> <span class="pill ${x.dh>=CT_AHEAD?"on":"warn"}">historias ${x.dh} d</span> <span class="pill ${x.dp>=CT_AHEAD?"on":"warn"}">posts ${x.dp} d</span>${x.nh||x.np?` <span class="muted">faltan ${x.nh} historias y ${x.np} posts ${crea?"creados":"programados"} para la semana</span>`:" ✅"}</div>`).join("")}</div>`;
+  const aheadRows=`<div style="display:flex;flex-direction:column;gap:2px;font-size:.9rem">${ah.map(x=>`<div><b>${esc(x.n)}:</b> <span class="pill ${x.dh>=CT_AHEAD?"on":"warn"}">historias ${x.dh} d</span> <span class="pill ${x.dp>=CT_AHEAD?"on":"warn"}">posts ${x.dp} d</span>${x.nh||x.np?` <span class="muted">faltan ${x.nh} historias y ${x.np} posts ${crea?"creados":"programados"} para ${CT_AHEAD_TXT==="2 semanas"?"las 2 semanas":"la semana"}</span>`:" ✅"}</div>`).join("")}</div>`;
   const metas=crea
-    ?`<div><b>Meta: ir siempre ${CT_AHEAD} días adelantado en cada cuenta.</b> Todo con su caption: cada semana, por cuenta, 3 reels y 1 post o carrusel.</div>${aheadRows}
+    ?`<div><b>Meta: ir siempre ${CT_AHEAD_TXT} (${CT_AHEAD} días) adelantado en cada cuenta, para que nunca falte contenido.</b> Sube todo a Trello y avísale a Jackeline qué tiene listo, y a Isnel y Valery qué hay por aprobar de ABBA y Lion. Todo con su caption: cada semana, por cuenta, 3 reels y 1 post o carrusel.</div>${aheadRows}
       <div>Historias creadas hoy: ${bar(s.historias_hoy,goalH)} <span class="muted">${defH?`(${CT_GOALS.historiasDia} del día + ${Math.ceil(defH/5)} para ponerte al día)`:"(ya vas adelantado: solo reponer)"}</span></div>
       <div>Posts creados esta semana: ${bar(s.posts_semana,goalP)} <span class="muted">${defP?`(${CT_GOALS.postsSemana} de la semana + ${defP} para ir adelantado)`:""}</span></div>`
     :`${p.historias.length?`<div>Historias subidas o programadas hoy: ${bar(j.historias_programadas_hoy,CT_GOALS.historiasDia)}</div>`:""}${p.posts.length?`<div>Posts programados hoy: ${bar(j.posts_programados_hoy,p.posts.length)}</div>`:""}<div class="muted">Publicados esta semana: ${j.posteados_semana||0}</div>
@@ -1811,7 +1812,7 @@ function ctGoalRows(){
   return crea
     ?`${p.historias.length?goalRow("Historias creadas hoy (con caption)",s.historias_hoy||0,CT_GOALS.historiasDia+Math.ceil(defH/5),`Gaby, Ruiz y Lion 3 · ABBA 2${defH?` · +${Math.ceil(defH/5)} para ponerte al día`:""} · las cuenta Trello`):""}
       ${goalRow("Posts creados esta semana (con caption)",s.posts_semana||0,CT_GOALS.postsSemana+defP,`Por cuenta: 3 reels + 1 post${defP?` · +${defP} para ir adelantado`:""} · las cuenta Trello`)}
-      ${goalRow("Cuentas con 1 semana de contenido adelantado",okAh,CT_EMP.length,aheadTxt)}`
+      ${goalRow(`Cuentas con ${CT_AHEAD_TXT} de contenido adelantado`,okAh,CT_EMP.length,aheadTxt)}`
     :`${p.historias.length?goalRow("Historias subidas o programadas hoy",j.historias_programadas_hoy||0,CT_GOALS.historiasDia,"Gaby, Ruiz y Lion 3 · ABBA 2 · las cuenta Trello"):""}
       ${p.posts.length?goalRow("Posts programados hoy",j.posts_programados_hoy||0,p.posts.length,p.posts.map(x=>`${x.n} ${x.hora}`).join(" · ")):""}
       ${goalRow("Cuentas con 1 semana programada",okAh,CT_EMP.length,aheadTxt)}`;
@@ -1821,7 +1822,7 @@ function ctGuideRows(){
   return role==="crea"
     ?`<tr><td>Historias con caption (lunes a sábado)</td><td class="r">${CT_GOALS.historiasDia}</td><td class="r">${CT_GOALS.historiasDia*6}</td></tr>
       <tr><td>Posts con caption (3 reels + 1 post por cuenta)</td><td class="r">—</td><td class="r">${CT_GOALS.postsSemana}</td></tr>
-      <tr><td>Ir 1 semana adelantado en contenido</td><td class="r" colspan="2">las ${CT_EMP.length} cuentas</td></tr>`
+      <tr><td>Ir ${CT_AHEAD_TXT} adelantado en contenido</td><td class="r" colspan="2">las ${CT_EMP.length} cuentas</td></tr>`
     :`<tr><td>Subir o programar historias (lunes a sábado)</td><td class="r">${CT_GOALS.historiasDia}</td><td class="r">${CT_GOALS.historiasDia*6}</td></tr>
       <tr><td>Programar posts (lunes, miércoles, viernes y domingo)</td><td class="r">${CT_EMP.length}</td><td class="r">${CT_GOALS.postsSemana}</td></tr>
       <tr><td>Tener programada 1 semana adelante</td><td class="r" colspan="2">las ${CT_EMP.length} cuentas</td></tr>`;
