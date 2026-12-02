@@ -297,7 +297,7 @@
   // cuentas activas (TikTok, Instagram y Facebook de cada una); Lion Systems se agrega cuando tenga sus redes
   const CT_EMP = [["GABY", "Gaby Flowers"], ["ABBA", "ABBA Roses"], ["RUIZ", "Ruiz Creationz"], ["LION", "Lion Systems"]];
   const CT_STORIES = { GABY: 3, ABBA: 2, RUIZ: 3, LION: 3 }, CT_POST_TYPE = { 1: "Reel", 3: "Reel", 5: "Reel", 0: "Post" };
-  const CT_SLOTS = ["8:00 a. m.", "12:00 p. m.", "5:00 p. m.", "7:00 p. m."], CT_POST_DAYS = [1, 3, 5, 0];
+  const CT_SLOTS = ["8:00 a. m.", "12:00 p. m.", "4:00 p. m.", "7:00 p. m."], CT_POST_DAYS = [1, 3, 5, 0];
   const CT_GOALS = { postsSemana: CT_POST_DAYS.length * CT_EMP.length, historiasDia: CT_EMP.reduce((a, [c]) => a + (CT_STORIES[c] || 3), 0) };
   const DOWN = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
   function ctSlot(k, i) { const d = new Date(k + "T12:00:00Z"), dow = d.getUTCDay(), di = CT_POST_DAYS.indexOf(dow); if (di < 0) return null; const mon = new Date(d); mon.setUTCDate(d.getUTCDate() - ((dow + 6) % 7)); return CT_SLOTS[(i + Math.floor(mon.getTime() / 6048e5) + di) % CT_SLOTS.length]; }
@@ -306,7 +306,7 @@
     const t = new Date(new Date().toLocaleString("en-US", { timeZone: "America/New_York" })), base = new Date(Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()));
     const days = []; for (let i = 0; i < 14 && days.length < 8; i++) { const d = new Date(base); d.setUTCDate(base.getUTCDate() + i); const k = d.toISOString().slice(0, 10); if (CT_POST_DAYS.includes(d.getUTCDay())) days.push(k); }
     el.innerHTML = `<div class="scroll"><table class="t"><thead><tr><th>Posts (hora Miami)</th>${CT_EMP.map(([, n]) => `<th>${esc(n)}</th>`).join("")}</tr></thead><tbody>${days.map((k) => `<tr><td>${DOWN[new Date(k + "T12:00:00Z").getUTCDay()]} ${k.slice(8, 10)}/${k.slice(5, 7)} · ${CT_POST_TYPE[new Date(k + "T12:00:00Z").getUTCDay()]}</td>${CT_EMP.map((_, i) => `<td class="mono">${ctSlot(k, i)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
-      <p class="muted" style="margin:4px 0 0">Cada cuenta: 3 reels (lunes, miércoles y viernes) y 1 post (domingo) a la semana, con caption. Historias de lunes a sábado: Gaby, Ruiz y Lion 3 al día (8–9 a. m., 12–1 p. m. y 5–6 p. m.); ABBA 2 (8–9 a. m. y 5–6 p. m.). Hora Miami. Cada cuenta publica en TikTok, Instagram y Facebook. Las horas de los posts rotan: ninguna cuenta repite hora el mismo día y cada semana cambian.</p>`;
+      <p class="muted" style="margin:4px 0 0">Cada cuenta: 3 reels (lunes, miércoles y viernes) y 1 post o carrusel (domingo) a la semana, con caption. Historias de lunes a sábado en Instagram y Facebook: Gaby, Ruiz y Lion 3 al día (7–9 a. m., 12–1:30 p. m. y 4–7:30 p. m.); ABBA 2 (mañana y tarde) más 1 historia con llamado a la acción en TikTok. Hora Miami. Posts en Instagram, Facebook, Threads y TikTok (Lion también LinkedIn). Las horas de los posts rotan: ninguna cuenta repite hora el mismo día y cada semana cambian.</p>`;
   }
   const ctUse = (kind, k, c) => { const dow = new Date(k + "T12:00:00Z").getUTCDay(); return kind === "historias" ? (dow === 0 ? 0 : (CT_STORIES[c] || 3)) : (CT_POST_DAYS.includes(dow) ? 1 : 0); };
   const ctAdd = (k, n) => { const d = new Date(k + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };

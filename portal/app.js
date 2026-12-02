@@ -372,7 +372,7 @@ function openCheckin(slot){
     if(!S.sample){done();toast("Check-in guardado");return}
     const box=document.getElementById("ciAi");box.hidden=false;box.textContent="Pensando…";
     try{
-      const prompt=`${CFG.coachIntro||`Eres el coach de ventas de ${SHORT}. Metas diarias: ${GOAL_NEW} llamadas a leads nuevos, ${GOAL_FU} follow-ups y ${CONTENT.length?contentLine({},1):"chats en inglés "+GOAL_CHAT}. Meta de ventas: ${fmtGoal(SALES_GOALS.week[0])} por semana (meta alta ${fmtGoal(SALES_GOALS.week[1])}). Su ingreso es mayormente comisión del ${PCT} sobre ventas pagadas.`}\nHora: ${hhmm()} (${CFG.tzLabel}). Progreso: ${progressText()}\nSu check-in: "${text}"\nResponde en español de Colombia, de tú, máximo 2 frases cortas: reconoce lo hecho con un número concreto y dile exactamente qué priorizar la próxima hora para llegar a las metas. Sin emojis ni saludos.`;
+      const prompt=`${CFG.coachIntro||`Eres el coach de ventas de ${SHORT}. Metas diarias: ${CFG.goals.calls?CFG.goals.calls+" llamadas con clientes interesados (es lo que más se mide)":GOAL_NEW+" llamadas a leads nuevos, "+GOAL_FU+" follow-ups"} y ${CONTENT.length?contentLine({},1):"chats en inglés "+GOAL_CHAT}. Meta de ventas: ${fmtGoal(SALES_GOALS.week[0])} por semana (meta alta ${fmtGoal(SALES_GOALS.week[1])}). Su ingreso es mayormente comisión del ${PCT} sobre ventas pagadas.`}\nHora: ${hhmm()} (${CFG.tzLabel}). Progreso: ${progressText()}\nSu check-in: "${text}"\nResponde en español de Colombia, de tú, máximo 2 frases cortas: reconoce lo hecho con un número concreto y dile exactamente qué priorizar la próxima hora para llegar a las metas. Sin emojis ni saludos.`;
       const {text:ai}=await S.sample(prompt,{modelTier:"quick",cache:false,onText:({text})=>{box.textContent=text}});
       const d2={...dayDoc(today())};d2.checkins=(d2.checkins||[]).map(c=>c.t===entry.t?{...c,ai}:c);await saveDay(d2);
     }catch(e){box.textContent="Check-in guardado."}
@@ -477,6 +477,7 @@ function vHoy(){
     <section class="panel">
       <div class="panel-h"><h2>Metas de hoy</h2><span class="muted">${fmtDay(k)}</span></div>
       <div class="goals">
+        ${CFG.goals.calls?goalRow("Llamadas con clientes interesados",c.nw+c.fu,CFG.goals.calls,"Es lo que más se mide · solo cuentan las que marcas con “Ya lo llamé”"):""}
         ${GOAL_NEW?goalRow("Llamadas a leads nuevos",c.nw,GOAL_NEW,"Solo cuentan las que marcas con “Ya lo llamé” · incluye la base antigua · máximo 2 llamadas por lead al día"):""}
         ${GOAL_FU?goalRow("Follow-ups por llamada",c.fu,GOAL_FU,"Leads que ya contactaste antes · solo cuentan con “Ya lo llamé”"):""}
         ${GOAL_CHAT?goalRow(CFG.chatLabel||"Chats con clientes en inglés",c.chats,GOAL_CHAT,CFG.chatSub||`Se cuentan aparte, no suman a las llamadas · ${c.cn} nuevos · ${c.cf} follow-ups`):""}
@@ -1147,9 +1148,9 @@ function vGuia(){
   </section>
   <section class="panel"><h2>Metas diarias</h2>
     <table class="t"><thead><tr><th>Qué</th><th class="r">Día</th><th class="r">Semana</th></tr></thead><tbody>
-    <tr><td>Llamadas a leads nuevos</td><td class="r">${GOAL_NEW}</td><td class="r">${GOAL_NEW*5}</td></tr>
-    <tr><td>Follow-ups</td><td class="r">${GOAL_FU}</td><td class="r">${GOAL_FU*5}</td></tr>
-    <tr><td>Chats con clientes en inglés</td><td class="r">${GOAL_CHAT}</td><td class="r">${GOAL_CHAT*5}</td></tr>
+    ${CFG.goals.calls?`<tr><td>Llamadas con clientes interesados</td><td class="r">${CFG.goals.calls}</td><td class="r">${CFG.goals.calls*5}</td></tr>`:""}${GOAL_NEW?`<tr><td>Llamadas a leads nuevos</td><td class="r">${GOAL_NEW}</td><td class="r">${GOAL_NEW*5}</td></tr>`:""}
+    ${GOAL_FU?`<tr><td>Follow-ups</td><td class="r">${GOAL_FU}</td><td class="r">${GOAL_FU*5}</td></tr>`:""}
+    ${GOAL_CHAT?`<tr><td>${esc(CFG.chatLabel||"Chats con clientes en inglés")}</td><td class="r">${GOAL_CHAT}</td><td class="r">${GOAL_CHAT*5}</td></tr>`:""}
     ${ctGuideRows()}
     ${LEGACY?`<tr><td>Historias + post Gaby</td><td class="r">3 + 1</td><td class="r">15 + 5</td></tr>
     <tr><td>Historias + post Ruiz</td><td class="r">3 + 1</td><td class="r">15 + 5</td></tr>
@@ -1754,13 +1755,14 @@ function compPanel(){
 // ---------- contenido (Trello vía n8n) y calendario rotativo de publicaciones ----------
 // Posts: lunes, miércoles, viernes y domingo en cada cuenta (3 reels + 1 post a la semana, siempre con caption),
 // cada cuenta a una hora distinta, y la hora de cada cuenta cambia de un día a otro y de una semana a la siguiente.
-// Historias: lunes a sábado. Gaby, Ruiz y Lion 3 al día (8–9 a. m., 12–1 p. m., 5–6 p. m.); ABBA 2 (8–9 a. m. y 5–6 p. m.). Hora Miami.
+// Historias: lunes a sábado. Gaby, Ruiz y Lion 3 al día (7–9 a. m., 12–1:30 p. m., 4–7:30 p. m.); ABBA 2 (mañana y tarde). Hora Miami.
 const CT_URL="https://n8n.n8nainueva.com/webhook/contenido-metricas";
-// Cuentas activas (TikTok, Instagram y Facebook de cada una) y cuántas historias van al día en cada una.
+// Cuentas activas (Instagram, Facebook, Threads y TikTok de cada una; Lion también LinkedIn) y cuántas historias van al día en cada una.
 const CT_EMP=[["GABY","Gaby Flowers"],["ABBA","ABBA Roses"],["RUIZ","Ruiz Creationz"],["LION","Lion Systems"]];
 const CT_STORIES={GABY:3,ABBA:2,RUIZ:3,LION:3};
-const CT_STORY_SLOTS={3:"8–9 a. m., 12–1 p. m. y 5–6 p. m.",2:"8–9 a. m. y 5–6 p. m."};
-const CT_SLOTS=["8:00 a. m.","12:00 p. m.","5:00 p. m.","7:00 p. m."];
+const CT_STORY_SLOTS={3:"7–9 a. m., 12–1:30 p. m. y 4–7:30 p. m.",2:"7–9 a. m. y 4–7:30 p. m."};
+const CT_REDES="Posts: Instagram, Facebook, Threads y TikTok (Lion Systems también LinkedIn). Historias: Instagram y Facebook, de lunes a sábado. ABBA Roses: además 1 historia con llamado a la acción en TikTok cada día.";
+const CT_SLOTS=["8:00 a. m.","12:00 p. m.","4:00 p. m.","7:00 p. m."];
 const CT_POST_DAYS=[1,3,5,0];
 const CT_POST_TYPE={1:"Reel",3:"Reel",5:"Reel",0:"Post"}; // 3 reels + 1 post a la semana por cuenta
 const CT_GOALS={postsSemana:CT_POST_DAYS.length*CT_EMP.length,historiasDia:CT_EMP.reduce((a,[c])=>a+(CT_STORIES[c]||3),0)};
@@ -1786,7 +1788,7 @@ function ctPanel(){
   const goalH=CT_GOALS.historiasDia+Math.ceil(defH/5),goalP=CT_GOALS.postsSemana+defP;
   const aheadRows=`<div style="display:flex;flex-direction:column;gap:2px;font-size:.9rem">${ah.map(x=>`<div><b>${esc(x.n)}:</b> <span class="pill ${x.dh>=CT_AHEAD?"on":"warn"}">historias ${x.dh} d</span> <span class="pill ${x.dp>=CT_AHEAD?"on":"warn"}">posts ${x.dp} d</span>${x.nh||x.np?` <span class="muted">faltan ${x.nh} historias y ${x.np} posts ${crea?"creados":"programados"} para la semana</span>`:" ✅"}</div>`).join("")}</div>`;
   const metas=crea
-    ?`<div><b>Meta: ir siempre ${CT_AHEAD} días adelantado en cada cuenta.</b> Todo con su caption: cada semana, por cuenta, 3 reels y 1 post.</div>${aheadRows}
+    ?`<div><b>Meta: ir siempre ${CT_AHEAD} días adelantado en cada cuenta.</b> Todo con su caption: cada semana, por cuenta, 3 reels y 1 post o carrusel.</div>${aheadRows}
       <div>Historias creadas hoy: ${bar(s.historias_hoy,goalH)} <span class="muted">${defH?`(${CT_GOALS.historiasDia} del día + ${Math.ceil(defH/5)} para ponerte al día)`:"(ya vas adelantado: solo reponer)"}</span></div>
       <div>Posts creados esta semana: ${bar(s.posts_semana,goalP)} <span class="muted">${defP?`(${CT_GOALS.postsSemana} de la semana + ${defP} para ir adelantado)`:""}</span></div>`
     :`${p.historias.length?`<div>Historias subidas o programadas hoy: ${bar(j.historias_programadas_hoy,CT_GOALS.historiasDia)}</div>`:""}${p.posts.length?`<div>Posts programados hoy: ${bar(j.posts_programados_hoy,p.posts.length)}</div>`:""}<div class="muted">Publicados esta semana: ${j.posteados_semana||0}</div>
@@ -1794,6 +1796,7 @@ function ctPanel(){
   return `<section class="panel"><div class="panel-h"><h2>📲 Contenido de hoy</h2><span class="muted">${crea?"Tú creas el contenido y sus captions":"Tú programas y subes el contenido"}</span></div>
     ${p.posts.length?`<div><b>Posts de hoy (hora Miami):</b> ${p.posts.map(x=>`${esc(x.n)} ${x.tipo.toLowerCase()} ${x.hora}`).join(" · ")}</div>`:`<div class="muted">Hoy no hay posts (se publica lunes, miércoles, viernes y domingo).</div>`}
     ${p.historias.length?`<div><b>Historias (hora Miami):</b> ${p.historias.map(x=>`${esc(x.n)} ${x.cant} (${CT_STORY_SLOTS[x.cant]})`).join(" · ")} · ${CT_GOALS.historiasDia} en total</div>`:`<div class="muted">Los domingos no hay historias.</div>`}
+    <div class="muted" style="font-size:.85rem">${CT_REDES} Revisa cada pieza antes de programarla: mejor no subir un día que subir algo con errores.</div>
     <div style="display:flex;flex-direction:column;gap:4px;margin-top:4px">${S.ct?metas:`<span class="muted">Cargando tus números de Trello…</span>`}</div>
     <div class="muted" style="font-size:.8rem"><a href="https://trello.com/b/j40ktBFt" target="_blank" rel="noopener">Tablero Posts</a> · <a href="https://trello.com/b/iPV0GS8a" target="_blank" rel="noopener">Tablero Historias</a></div>
   </section>`;
