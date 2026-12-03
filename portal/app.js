@@ -644,7 +644,8 @@ function orderRow(s){
     ${s.status==="cancelada"?`<div class="s" style="white-space:normal;color:var(--bad)"><b>Cancelada ${s.cancelDay?relDay(s.cancelDay):""}</b>${s.cancelReason?" · "+esc(s.cancelReason):""} · se restó ${money(s.total)} de las ventas${s.paid?` · había pagado ${money(s.paid)}`:""}</div>`:""}
     <div class="acts">${s.status==="cancelada"?`<span class="pill bad">Cancelada</span>`:`${pend?`<span class="pill warn">Por cobrar</span><button class="btn sm" type="button" data-pay="${s.id}">Registrar pago</button>`:`<span class="pill on">Pagada</span>`}
     <button class="btn sm" type="button" data-addon="${s.id}">+ Añadir extra</button>
-    <button class="btn sm" type="button" data-ajuste="${s.id}">− Restar dinero</button>
+    <button class="btn sm" type="button" data-ajuste="${s.id}">− Restar dinero</button>${s.abba&&!s.delivered&&s.status!=="cancelada"?`
+    <button class="btn sm" type="button" data-entrega="${s.id}">📅 Cambiar entrega</button>`:""}
     ${s.delivered?"":`<button class="btn sm ghost" type="button" data-deliv="${s.id}">Marcar entregada</button>`}`}</div></div>`;
 }
 function productionText(k){
@@ -2079,7 +2080,8 @@ function bindAbba() {
         notes: abFila(d, out.st, num, cliLabel).notas, orderText: st.txt.slice(0, 4000), total: tot, paid, status: full ? "pagada" : "pendiente", saleDay: k, paidDay: full ? k : null,
         deliveryDay: d.fecha || k, delivered: false, fileId: ids.C || null, fileType: ids.C ? "application/pdf" : null, created: now, payments: paid ? [{ t: now, amount: paid }] : [],
         log: [{ t: now, text: `Orden ${num} creada en Crear orden ABBA (${d.ciudad === "houston" ? "Houston" : "Miami"})` }],
-        abba: { ciudad: d.ciudad, cliente: cliLabel || "", propina: T.propina, files: ids, carta: d.llevaCarta === "si" ? abCarta(d) : null, hoja: false } };
+        abba: { ciudad: d.ciudad, cliente: cliLabel || "", propina: T.propina, files: ids, carta: d.llevaCarta === "si" ? abCarta(d) : null, hoja: false,
+          entrega: { hora: abT(d.hora) ? `${String(abT(d.hora)[0]).padStart(2, "0")}:${String(abT(d.hora)[1]).padStart(2, "0")}` : "", horaTxt: abHHMM(out.st.fechaHora) + (d.ciudad === "houston" ? " CT" : ""), listoTxt: out.st._listoHHMM + (d.ciudad === "houston" ? " CT" : ""), tipo: d.entrega === "delivery" ? "delivery" : "pickup", direccion: d.entrega === "delivery" ? d.direccion || "" : "", recibe: d.recibe || "", recibeTel: d.recibeTel || "" } } };
       S.sales[s.id] = s; const ok = await save("sales", s);
       let hojaErr = "";
       try { await P.call("/abba/hoja", { raw: true, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ciudad: d.ciudad, fila: abFila(d, out.st, num, cliLabel), cita: d.llevaCarta === "si" ? d.cita : "" }) });
@@ -2090,6 +2092,42 @@ function bindAbba() {
       toast(ok ? `Orden ${num} guardada` : `Orden ${num}: revisa tu conexión`);
     } catch (e) { b.disabled = false; b.textContent = "✅ Guardar orden"; toast(`El número ${num} quedó reservado pero algo falló al guardar. Avísale a Isnel.`); }
   });
+}
+
+// ---------- cambiar la entrega de una orden de ABBA (fecha, hora, pickup/delivery, dirección, quién recibe) ----------
+// Se guarda en la orden (abba.entrega) y el servidor actualiza la fila de la hoja de Google y el evento del calendario "Deliverys".
+const enH12 = (hm) => { const m = String(hm || "").match(/^(\d{1,2}):(\d{2})$/); if (!m) return ""; const h = +m[1]; return `${h % 12 || 12}:${m[2]} ${h < 12 ? "AM" : "PM"}`; };
+const enMenos = (hm, min) => { const m = String(hm || "").match(/^(\d{1,2}):(\d{2})$/); if (!m) return ""; const t = ((+m[1] * 60 + +m[2] - min) % 1440 + 1440) % 1440; return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+function entregaModal(s) {
+  if (!s || !s.abba) return;
+  const e = s.abba.entrega || {}, hou = s.abba.ciudad === "houston";
+  layer.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="enT"><div class="card2">
+    <h2 id="enT">Cambiar entrega · orden ${esc(ordNo(s))} · ${esc(s.client)}</h2>
+    <p class="muted" style="margin:0">Al guardar se actualizan solos la hoja de Google y el calendario Deliverys. Hora de ${hou ? "Houston" : "Miami"}.</p>
+    <div class="fld"><label for="enF">Fecha de entrega</label><input id="enF" type="date" value="${esc(s.deliveryDay || "")}"></div>
+    <div class="fld"><label for="enH">Hora (déjala vacía si está por confirmar)</label><input id="enH" type="time" value="${esc(e.hora || "")}"></div>
+    <div class="fld"><label for="enK">Tipo</label><select id="enK"><option value="pickup"${e.tipo === "delivery" ? "" : " selected"}>Pickup (recoge en el local)</option><option value="delivery"${e.tipo === "delivery" ? " selected" : ""}>Delivery (se le lleva)</option></select></div>
+    <div id="enDel"><div class="fld"><label for="enD">Dirección completa (calle, apto, ciudad, ${hou ? "TX" : "FL"}, ZIP)</label><input id="enD" value="${esc(e.direccion || "")}"></div>
+    <div class="fld"><label for="enR">Quién recibe</label><input id="enR" value="${esc(e.recibe || "")}"></div>
+    <div class="fld"><label for="enP">Teléfono de quien recibe</label><input id="enP" value="${esc(e.recibeTel || "")}"></div>
+    <p class="muted" style="margin:0">Si pasa de pickup a delivery y hay que cobrar el envío, añádelo con “+ Añadir extra”.</p></div>
+    ${s.abba.entrega ? "" : `<p class="muted" style="margin:0">Esta orden se creó antes de esta función: escribe de nuevo la hora y el tipo tal como deben quedar.</p>`}
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" type="button" id="enNo">Cerrar</button><button class="btn pri" type="button" id="enOk">Guardar cambio</button></div></div></div>`;
+  const $ = (id) => document.getElementById(id);
+  const sync = () => { $("enDel").hidden = $("enK").value !== "delivery"; }; $("enK").onchange = sync; sync();
+  $("enNo").onclick = () => { layer.innerHTML = ""; };
+  $("enOk").onclick = async () => {
+    const f = $("enF").value, h = $("enH").value, tipo = $("enK").value, dir = $("enD").value.trim(), rec = $("enR").value.trim(), tel = $("enP").value.trim();
+    if (!f) { $("enF").focus(); toast("Falta la fecha de entrega"); return; }
+    if (tipo === "delivery" && dir.length < 8) { $("enD").focus(); toast("Escribe la dirección completa"); return; }
+    const ct = hou ? " CT" : "", listoMin = AB_LISTO[s.abba.ciudad][tipo];
+    const ne = { hora: h, horaTxt: h ? enH12(h) + ct : "", listoTxt: h ? enH12(enMenos(h, listoMin)) + ct : "", tipo, direccion: tipo === "delivery" ? dir : "", recibe: tipo === "delivery" ? rec : "", recibeTel: tipo === "delivery" ? tel : "" };
+    const t = Date.now(), txt = `Entrega cambiada: ${fmtDay(f)} · ${ne.horaTxt || "hora por confirmar"} · ${tipo === "delivery" ? "delivery a " + dir : "pickup"}`;
+    const n = { ...s, deliveryDay: f, abba: { ...s.abba, entrega: ne }, log: [...(s.log || []), { t, text: txt }] };
+    layer.innerHTML = ""; S.sales[n.id] = n; render();
+    const ok = await save("sales", n);
+    toast(ok ? "Entrega actualizada. La hoja y el calendario se cambian solos." : "No se pudo guardar. Revisa tu internet.");
+  };
 }
 
 // ---------- meta del equipo, aporte semanal para la reunión y vendedor de cada orden ----------
@@ -2163,6 +2201,7 @@ function bind(){
   view.querySelectorAll("[data-viewfile]").forEach(b=>b.onclick=()=>viewFile(S.sales[b.dataset.viewfile]));
   view.querySelectorAll("[data-addon]").forEach(b=>b.onclick=()=>addonModal(S.sales[b.dataset.addon]));
   view.querySelectorAll("[data-ajuste]").forEach(b=>b.onclick=()=>ajusteModal(S.sales[b.dataset.ajuste]));
+  view.querySelectorAll("[data-entrega]").forEach(b=>b.onclick=()=>entregaModal(S.sales[b.dataset.entrega]));
   view.querySelectorAll("[data-paidfull]").forEach(b=>b.onclick=()=>{const s=S.sales[b.dataset.paidfull];if(s)markPaidFull(s)});
   view.querySelectorAll("[data-snooze]").forEach(b=>b.onclick=async()=>{const s=S.sales[b.dataset.snooze];if(!s)return;const n={...s,snoozeDay:today(),log:[...(s.log||[]),{t:Date.now(),text:"Aún sin pago completo"}]};S.sales[n.id]=n;render();await save("sales",n);toast("Te lo vuelvo a preguntar mañana")});
   view.querySelectorAll("[data-deliv]").forEach(b=>b.onclick=async()=>{const s=S.sales[b.dataset.deliv];if(!s)return;const n={...s,delivered:true,deliveredDay:today(),log:[...(s.log||[]),{t:Date.now(),text:"Entregada"}]};S.sales[n.id]=n;render();await save("sales",n);toast(n.status==="pagada"?"Entregada":"Entregada · sigue por cobrar "+money(n.total-n.paid))});
