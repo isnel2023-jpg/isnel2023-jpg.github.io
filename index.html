@@ -1,105 +1,185 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Lion Systems Group LLC — AI Automation for Businesses · Miami</title>
-<meta name="description" content="Lion Systems Group LLC: AI automation systems for businesses in South Florida. AI receptionists, booking and follow-up, 24/7, in Spanish and English.">
-<meta property="og:title" content="Lion Systems Group LLC">
-<meta property="og:description" content="AI automation for businesses. Miami, Florida.">
-<meta property="og:type" content="website">
-<meta name="theme-color" content="#070708">
-<link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png?v=2"><link rel="icon" type="image/png" sizes="64x64" href="/assets/favicon-64.png?v=2"><link rel="icon" type="image/png" sizes="512x512" href="/assets/favicon-512.png?v=2"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=2">
+<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Lion Florist Partner · Llenamos tu agenda de pedidos | Lion Systems Group</title><meta name="description" content="Servicio llave en mano para floristerías: redes, anuncios en Meta y closers que cierran cada venta. Una sola floristería por ciudad.">
+<link rel="canonical" href="https://lionsystemsgroup.com/"><link rel="alternate" hreflang="es" href="https://lionsystemsgroup.com/"><link rel="alternate" hreflang="en" href="https://lionsystemsgroup.com/en/">
+<meta property="og:title" content="Lion Florist Partner · Llenamos tu agenda de pedidos | Lion Systems Group"><meta property="og:description" content="Servicio llave en mano para floristerías: redes, anuncios en Meta y closers que cierran cada venta. Una sola floristería por ciudad."><meta property="og:type" content="website"><meta property="og:image" content="https://lionsystemsgroup.com/assets/banner-hero-16x9-web.jpg"><meta name="theme-color" content="#070708"><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png?v=2"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=2">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,400&family=Inter:wght@400;700&display=swap">
 <style>
-  :root {
-    --negro:#070708; --panel:#0E0E10; --panel2:#131316; --linea:#232326;
-    --oro:#D6B25E; --oro2:#F0D48A; --marfil:#F3EDE2; --humo:#A8A296; --sombra:#6E6A60;
-  }
-  * { box-sizing:border-box; margin:0; }
-  @media (prefers-reduced-motion:reduce){ *,*::before,*::after{animation:none!important;transition:none!important} }
-  body { background:var(--negro); color:var(--marfil); font-family:"Helvetica Neue",-apple-system,"Segoe UI",Arial,sans-serif;
-         line-height:1.55; font-size:17px; min-height:100svh; display:flex; flex-direction:column; overflow-x:hidden; }
-  ::selection { background:var(--oro); color:#141005; }
-  .serif { font-family:Didot,"Bodoni 72","Playfair Display",Georgia,serif; font-weight:400; }
-  .mono { font-family:ui-monospace,"SF Mono",Menlo,monospace; font-size:.68rem; letter-spacing:.24em; text-transform:uppercase; color:var(--oro); font-weight:600; }
-  .wrap { max-width:1080px; margin:0 auto; padding:0 24px; width:100%; }
-  a:focus-visible { outline:2px solid var(--oro); outline-offset:4px; }
-
-  .fondo { position:fixed; inset:0; z-index:0; overflow:hidden; }
-  .fondo video { width:100%; height:100%; object-fit:cover; opacity:.22; }
-  .fondo::after { content:""; position:absolute; inset:0; background:radial-gradient(75% 60% at 50% 40%,transparent 30%,var(--negro) 100%),linear-gradient(180deg,rgba(7,7,8,.6),rgba(7,7,8,.9)); }
-
-  main { position:relative; z-index:2; flex:1; display:flex; flex-direction:column; justify-content:center; padding:72px 0 56px; }
-  .cab { text-align:center; margin-bottom:52px; animation:sube .8s ease both; }
-  .cab img { width:82px; height:82px; border-radius:50%; border:1px solid rgba(214,178,94,.5); margin-bottom:22px; }
-  .cab h1 { font-size:clamp(1.9rem,4.4vw,3.1rem); letter-spacing:.06em; line-height:1.1; }
-  .cab h1 span { color:var(--oro); }
-  .cab .sub { color:var(--humo); margin-top:14px; font-size:clamp(.95rem,1.4vw,1.08rem); }
-  .cab .llc { font-family:ui-monospace,Menlo,monospace; font-size:.64rem; letter-spacing:.26em; color:var(--sombra); margin-top:16px; text-transform:uppercase; }
-  @keyframes sube { from { opacity:0; transform:translateY(22px); } }
-
-  .puertas { display:grid; grid-template-columns:minmax(0,560px); justify-content:center; gap:20px; }
-  .puerta { position:relative; display:flex; flex-direction:column; gap:14px; text-decoration:none; color:inherit;
-    background:linear-gradient(180deg,var(--panel),var(--panel2)); border:1px solid var(--linea); border-radius:14px;
-    padding:38px 34px 34px; overflow:hidden; transition:transform .28s, border-color .28s, box-shadow .28s;
-    animation:sube .8s .15s ease both; }
-  .puerta:nth-child(2) { animation-delay:.28s; }
-  .puerta::before { content:""; position:absolute; top:0; left:0; right:0; height:1px; background:linear-gradient(90deg,transparent,var(--oro),transparent); opacity:0; transition:opacity .28s; }
-  .puerta:hover { transform:translateY(-6px); border-color:rgba(214,178,94,.45); box-shadow:0 28px 70px rgba(0,0,0,.55); }
-  .puerta:hover::before { opacity:1; }
-  .puerta h2 { font-family:Didot,"Bodoni 72",Georgia,serif; font-weight:400; font-size:1.72rem; letter-spacing:.04em; line-height:1.1; }
-  .puerta h2 b { color:var(--oro2); font-weight:400; }
-  .puerta p { color:var(--humo); font-size:.94rem; flex:1; }
-  .puerta .donde { font-family:ui-monospace,Menlo,monospace; font-size:.64rem; letter-spacing:.18em; text-transform:uppercase; color:var(--sombra); }
-  .puerta .ir { display:inline-flex; align-items:center; gap:8px; color:var(--oro2); font-weight:700; font-size:.9rem; margin-top:4px; }
-  .puerta .ir span { transition:transform .25s; }
-  .puerta:hover .ir span { transform:translateX(5px); }
-
-  footer { position:relative; z-index:2; border-top:1px solid var(--linea); padding:26px 0 32px; background:rgba(14,14,16,.7); backdrop-filter:blur(8px); }
-  footer .wrap { display:flex; flex-wrap:wrap; gap:14px 28px; justify-content:space-between; align-items:center; }
-  footer a { color:var(--oro2); text-decoration:none; font-weight:600; font-size:.88rem; }
-  footer .fine { font-size:.72rem; color:var(--sombra); }
-</style>
-</head>
-<body>
-
-<div class="fondo" aria-hidden="true">
-  <video autoplay muted loop playsinline poster="/assets/lion-poster.jpg">
-    <source src="/assets/lion-video.mp4" type="video/mp4">
-  </video>
-</div>
-
+:root{--negro:#070708;--panel:#0E0E10;--panel2:#131316;--linea:#232326;--oro:#D6B25E;--oro2:#F0D48A;--marfil:#F3EDE2;--humo:#A8A296;--sombra:#6E6A60;
+--serif:Didot,"Bodoni Moda","Bodoni 72","Playfair Display",Georgia,serif;--sans:"Helvetica Neue",Inter,-apple-system,"Segoe UI",Arial,sans-serif;--mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;color-scheme:dark}
+*{box-sizing:border-box;margin:0}html{scroll-behavior:smooth;background:var(--negro);-webkit-text-size-adjust:100%}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+body{background:var(--negro);color:var(--marfil);font-family:var(--sans);font-size:17px;line-height:1.55;overflow-x:hidden;-webkit-font-smoothing:antialiased}
+::selection{background:var(--oro);color:#141005}a{color:inherit}a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--oro);outline-offset:3px}
+.serif{font-family:var(--serif);font-weight:400}.mono{font-family:var(--mono);font-size:.68rem;letter-spacing:.24em;text-transform:uppercase;color:var(--oro);font-weight:600}
+.wrap{max-width:1120px;margin:0 auto;padding:0 24px;width:100%}
+section{padding:50px 0;position:relative}section[id]{scroll-margin-top:70px}
+.kick{display:flex;align-items:center;gap:16px;margin-bottom:12px}.kick i{flex:1;height:1px;background:linear-gradient(90deg,var(--oro),transparent)}
+h2{font-family:var(--serif);font-weight:400;font-size:clamp(1.7rem,3.3vw,2.5rem);line-height:1.08;text-wrap:balance}h2 b,h1 b{font-weight:400;color:var(--oro2)}
+.lead{color:var(--humo);font-size:1.02rem;max-width:40em;margin-top:10px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--oro);color:#141005;font-weight:700;font-size:.95rem;padding:15px 26px;border-radius:999px;text-decoration:none;border:1px solid var(--oro);cursor:pointer;font-family:var(--sans);transition:transform .2s,background .2s}.btn:hover{background:var(--oro2);transform:translateY(-2px)}
+.btn.sec{background:transparent;color:var(--oro2);border-color:rgba(214,178,94,.5)}.btn.sec:hover{background:rgba(214,178,94,.08)}
+/* barra */
+.bar{position:sticky;top:0;z-index:50;background:rgba(7,7,8,.97);backdrop-filter:blur(12px);border-bottom:1px solid var(--linea);padding-top:env(safe-area-inset-top,0px)}
+.bar .wrap{display:flex;align-items:center;gap:22px;height:62px}.logo{display:flex;align-items:center;gap:10px;text-decoration:none;margin-right:auto}.logo img{width:34px;height:34px;border-radius:8px}.logo span{font-family:var(--serif);letter-spacing:.09em;font-size:.98rem;white-space:nowrap}.logo b{font-weight:400;color:var(--oro)}
+.bar nav{display:flex;gap:20px}.bar nav a{font-size:.84rem;color:var(--humo);text-decoration:none}.bar nav a:hover{color:var(--marfil)}
+.bar .lang{font-family:var(--mono);font-size:.66rem;letter-spacing:.18em;text-transform:uppercase;color:var(--oro2);text-decoration:none;border:1px solid var(--linea);border-radius:999px;padding:8px 12px}
+.bar .btn{display:none}
+/* hero */
+.hero{padding:0;min-height:min(74svh,620px);display:flex;align-items:center;overflow:hidden}
+.hero .bg{position:absolute;top:0;bottom:0;right:0;width:min(62%,860px);z-index:0}.hero .bg img{width:100%;height:100%;object-fit:cover;object-position:38% 42%;opacity:.92}
+.hero .bg::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,var(--negro) 0%,rgba(7,7,8,.55) 26%,transparent 60%),linear-gradient(0deg,var(--negro),transparent 22%)}
+.hero .wrap{position:relative;z-index:2;padding-top:48px;padding-bottom:48px}
+.hero h1{font-family:var(--serif);font-weight:400;font-size:clamp(2.2rem,5vw,3.9rem);line-height:1.04;max-width:11.2em;margin-top:14px;text-wrap:balance;animation:sube .8s ease both}
+.hero .sub{color:var(--marfil);font-size:clamp(1.02rem,1.5vw,1.2rem);max-width:29em;margin-top:16px;opacity:.92;animation:sube .8s .12s ease both}
+.hero .acts{display:flex;flex-wrap:wrap;gap:12px;margin-top:24px;animation:sube .8s .22s ease both}
+@keyframes sube{from{opacity:0;transform:translateY(20px)}}
+.strip{border-top:1px solid var(--linea);border-bottom:1px solid var(--linea);background:var(--panel);padding:12px 0}.strip .wrap{display:flex;flex-wrap:wrap;gap:8px 14px;justify-content:center;align-items:center}.strip .wrap{flex-wrap:nowrap}.strip span{white-space:nowrap;font-family:var(--mono);font-size:.62rem;letter-spacing:.16em;text-transform:uppercase;color:var(--humo)}.strip i{color:var(--oro);font-style:normal;font-size:.6rem}
+/* problema */
+.prob{padding-bottom:20px}.prob .wrap{display:grid;grid-template-columns:1.1fr .9fr;gap:40px;align-items:end}.prob p{color:var(--humo);font-size:1.08rem}
+/* servicios */
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:24px}
+.card{position:relative;background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--linea);border-radius:14px;padding:26px 24px;display:flex;flex-direction:column;gap:10px;transition:transform .28s,border-color .28s}
+.card::before{content:"";position:absolute;top:0;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,var(--oro),transparent);opacity:.5}.card:hover{transform:translateY(-5px);border-color:rgba(214,178,94,.45)}
+.rom{font-family:var(--serif);color:var(--oro);font-size:1.3rem;letter-spacing:.08em}.card h3{font-family:var(--serif);font-weight:400;font-size:1.55rem;line-height:1.12}.card p{color:var(--humo);font-size:.95rem;min-height:4.7em}.card ul{margin-bottom:16px}
+.card.top{border-color:rgba(214,178,94,.6);background:radial-gradient(120% 90% at 50% 0%,#1a170f,var(--panel2))}.tag{position:absolute;top:-1px;right:18px;background:var(--oro);color:#141005;font-family:var(--mono);font-size:.58rem;letter-spacing:.16em;text-transform:uppercase;font-weight:700;padding:6px 10px;border-radius:0 0 8px 8px}.card .btn{margin-top:auto;padding:12px 18px;font-size:.88rem}.card ul{list-style:none;padding:12px 0 0;margin-top:4px;border-top:1px solid var(--linea);display:grid;gap:8px}.card li{font-size:.86rem;color:var(--marfil);padding-left:18px;position:relative}.card li:before{content:"";position:absolute;left:0;top:.72em;width:9px;height:1px;background:var(--oro)}
+.foot-line{margin-top:34px;text-align:center;font-family:var(--serif);font-size:clamp(1.2rem,2.4vw,1.7rem);color:var(--oro2)}
+/* exclusividad */
+.ex{background:var(--panel)}.ex .top{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:end}
+.cities{margin-top:22px;border:1px solid var(--linea);border-radius:14px;background:var(--negro);padding:22px}
+.ctools{display:flex;flex-wrap:wrap;gap:12px 22px;align-items:center;margin-bottom:18px}.ctools input{flex:1;min-width:200px;background:var(--panel);border:1px solid var(--linea);border-radius:999px;color:var(--marfil);padding:11px 18px;font-size:.95rem;font-family:var(--sans)}
+.leg{display:flex;gap:18px;font-size:.8rem;color:var(--humo)}.leg i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;background:var(--oro)}.leg i.o{background:transparent;border:1px solid var(--sombra)}
+.clist{list-style:none;padding:0;display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.clist li{display:flex;justify-content:space-between;align-items:center;gap:10px;border:1px solid var(--linea);border-radius:10px;padding:11px 14px;font-size:.92rem}
+.clist li[data-e="disponible"]{border-color:rgba(214,178,94,.35)}.clist li[data-e="ocupada"]{color:var(--sombra)}.clist li[data-e="ocupada"] b{text-decoration:line-through;text-decoration-color:rgba(110,106,96,.7)}.clist b{font-weight:400}
+.clist li.otra{padding:0;border-style:dashed;border-color:rgba(214,178,94,.55)}.clist li.otra a{display:block;width:100%;padding:11px 14px;color:var(--oro2);text-decoration:none;font-weight:700;font-size:.88rem}.clist b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.clist small{font-family:var(--mono);font-size:.54rem;letter-spacing:.1em;text-transform:uppercase;white-space:nowrap}.clist li[data-e="disponible"] small{color:var(--oro)}
+.cnote{color:var(--sombra);font-size:.84rem;margin-top:16px}
+/* cómo */
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin-top:24px;border-top:1px solid var(--oro)}.step{padding:18px 22px 0 0;display:grid;gap:10px;align-content:start}.step .rom{font-size:1.5rem}.step h3{font-family:var(--serif);font-weight:400;font-size:1.35rem}.step p{color:var(--humo);font-size:.92rem}
+/* precio */
+.precio{background:var(--panel)}.pgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:24px}.pbox{border:1px solid var(--linea);border-radius:14px;background:var(--negro);padding:22px 24px;display:grid;gap:6px;align-content:start}.pbox b{font-family:var(--serif);font-weight:400;font-size:clamp(2.4rem,5vw,3.4rem);line-height:1;color:var(--oro2)}.pbox span{color:var(--marfil);font-size:.98rem}
+.pnotes{list-style:none;padding:0;margin-top:18px;display:grid;gap:10px;max-width:46em}.pnotes li{color:var(--humo);font-size:.95rem;padding-left:20px;position:relative}.pnotes li:before{content:"";position:absolute;left:0;top:.72em;width:9px;height:1px;background:var(--oro)}
+/* casos */
+.cgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:24px}.caso{border:1px solid var(--linea);border-radius:14px;background:radial-gradient(120% 120% at 0% 0%,#17150f,var(--panel));padding:24px;display:grid;gap:16px;position:relative;overflow:hidden}
+.caso::before{content:"";position:absolute;top:0;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,var(--oro),transparent);opacity:.6}
+.caso h3{font-family:var(--mono);font-weight:600;font-size:.72rem;letter-spacing:.26em;text-transform:uppercase;color:var(--oro)}
+.nums{display:grid;gap:14px}.nums div{display:grid;gap:2px}.nums div+div{border-top:1px solid var(--linea);padding-top:14px}.nums b{font-family:var(--serif);font-weight:400;font-size:clamp(2rem,3.6vw,2.9rem);line-height:1.05;color:var(--oro2);white-space:nowrap}.nums span{font-size:.9rem;color:var(--humo)}
+/* temporada */
+.temp .wrap{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:center}.seasons{display:grid;gap:14px}.season{border:1px solid rgba(214,178,94,.4);border-radius:14px;padding:22px 24px;display:grid;grid-template-columns:auto 1fr;gap:6px 22px;align-items:center;background:radial-gradient(120% 140% at 0% 0%,#17150f,var(--negro))}
+.season .d{grid-row:span 2;text-align:center;min-width:92px}.season .d b{display:block;font-family:var(--serif);font-weight:400;font-size:3rem;line-height:1;color:var(--oro2)}.season .d span{font-family:var(--mono);font-size:.6rem;letter-spacing:.2em;text-transform:uppercase;color:var(--humo)}
+.season h3{font-family:var(--serif);font-weight:400;font-size:1.5rem}.season p{color:var(--humo);font-size:.9rem}
+/* faq */
+details{border-bottom:1px solid var(--linea)}summary{list-style:none;cursor:pointer;padding:15px 40px 15px 0;font-family:var(--serif);font-size:1.15rem;position:relative}summary::-webkit-details-marker{display:none}
+summary:after{content:"+";position:absolute;right:6px;top:11px;color:var(--oro);font-family:var(--sans);font-size:1.5rem;transition:transform .2s}details[open] summary:after{transform:rotate(45deg)}details p{color:var(--humo);padding:0 0 16px;max-width:44em}
+.faq .list{margin-top:20px;display:grid;grid-template-columns:1fr 1fr;gap:0 44px;align-items:start}.faq details:nth-child(-n+2){border-top:1px solid var(--linea)}
+/* formulario */
+.apply{background:radial-gradient(70% 60% at 50% 0%,#17150f,var(--negro) 70%);border-top:1px solid var(--linea)}.apply .wrap{display:grid;grid-template-columns:.85fr 1.15fr;gap:40px;align-items:start}
+form{border:1px solid var(--linea);border-radius:16px;background:var(--panel);padding:24px;display:grid;grid-template-columns:1fr 1fr;gap:13px}
+.fld{display:grid;gap:7px}.fld.full{grid-column:1/-1}.fld label{font-family:var(--mono);font-size:.62rem;letter-spacing:.18em;text-transform:uppercase;color:var(--oro)}
+.fld input,.fld select{width:100%;background:var(--negro);border:1px solid var(--linea);border-radius:10px;color:var(--marfil);padding:14px 14px;font-size:1rem;font-family:var(--sans);appearance:none}
+.fld select{background-image:linear-gradient(45deg,transparent 50%,var(--oro) 50%),linear-gradient(135deg,var(--oro) 50%,transparent 50%);background-position:calc(100% - 20px) 52%,calc(100% - 14px) 52%;background-size:6px 6px;background-repeat:no-repeat}
+.fld input:focus,.fld select:focus{border-color:var(--oro)}.fld.bad input,.fld.bad select{border-color:#e0685a}
+form .btn{grid-column:1/-1;width:100%}form .msg{grid-column:1/-1;font-size:.84rem;color:var(--sombra);text-align:center}form .msg.err{color:#e0685a}.hp{position:absolute;left:-9999px;opacity:0}
+.ok{border:1px solid rgba(214,178,94,.5);border-radius:16px;background:var(--panel);padding:36px 30px;display:grid;gap:14px;justify-items:start}.ok h3{font-family:var(--serif);font-weight:400;font-size:1.9rem}.ok p{color:var(--humo)}
+/* IA + pie */
+.ai{padding:36px 0;border-top:1px solid var(--linea)}.aibox{border:1px solid var(--linea);border-radius:14px;background:var(--panel);padding:30px 32px;display:grid;grid-template-columns:1fr auto;gap:22px;align-items:center}.aibox h3{font-family:var(--serif);font-weight:400;font-size:1.7rem;margin:8px 0 6px}.aibox p{color:var(--humo);font-size:.95rem;max-width:44em}
+.lema{text-align:center;padding:52px 0 56px;border-top:1px solid var(--linea)}.lema img{width:70px;margin:0 auto 18px;display:block}.lema p{font-family:var(--serif);font-size:clamp(1.7rem,4vw,2.7rem);line-height:1.12}.lema b{font-weight:400;color:var(--oro2)}.lema .btn{margin-top:22px}
+footer{border-top:1px solid var(--linea);padding:26px 0 calc(30px + env(safe-area-inset-bottom,0px));background:var(--panel)}footer .wrap{display:flex;flex-wrap:wrap;gap:12px 26px;justify-content:space-between;align-items:center}footer a{color:var(--oro2);text-decoration:none;font-weight:600;font-size:.86rem}footer .fine{font-size:.74rem;color:var(--sombra)}footer .ln{display:flex;flex-wrap:wrap;gap:8px 20px}
+/* secciones claras: marfil con texto negro; el oro pasa a un tono más profundo para que se lea */
+.cl{--negro:#F3EDE2;--panel:#FBF8F1;--panel2:#F7F2E8;--linea:#D9D1C0;--marfil:#141005;--humo:#55504A;--sombra:#8A8275;--oro:#8A6D1F;--oro2:#7A5C12;color:#141005;color-scheme:light}
+section.cl{background:#F3EDE2!important;border-top:0}
+/* página toda clara: fondo crema, secciones alternas en marfil, fotos de flores */
+html{background:#FBF8F1}body.cl{--negro:#FBF8F1;--panel:#FFFFFF;--panel2:#FBF8F1;background:#FBF8F1}
+body.cl .bar{background:rgba(251,248,241,.96)}body.cl .sticky{background:rgba(251,248,241,.96);border-top-color:#C9B98F}body.cl .sticky .mono{color:#55504A}
+body.cl .card,body.cl .caso,body.cl .aibox{background:#fff;box-shadow:0 10px 30px rgba(20,16,5,.05)}body.cl .card.top{background:#fff;border-color:#8A6D1F;box-shadow:0 16px 40px rgba(138,109,31,.16)}
+body.cl .tag{background:#141005;color:#F3EDE2}body.cl .nums b{color:#141005}body.cl .caso h3{color:#8A6D1F}
+body.cl .strip{background:#141005}body.cl .strip span{color:#F3EDE2}body.cl .strip i{color:#D6B25E}
+body.cl .hero{min-height:0}body.cl .hero .wrap{padding-top:54px;padding-bottom:54px}
+body.cl .hero .bg{top:34px;bottom:34px;right:max(24px,calc((100vw - 1120px)/2 + 24px));width:min(36%,400px);border-radius:999px 999px 16px 16px;overflow:hidden;box-shadow:0 0 0 1px #C9B98F,0 0 0 9px #FBF8F1,0 0 0 10px #D9D1C0,0 30px 60px rgba(20,16,5,.18)}
+body.cl .hero .bg img{opacity:1;object-position:50% 40%}body.cl .hero .bg::after{display:none}
+body.cl .hero h1{max-width:10.5em}body.cl .hero .sub{max-width:27em;opacity:1;color:#55504A}
+.band{padding:0 0 8px}.band img{width:100%;height:clamp(150px,22vw,240px);object-fit:cover;object-position:50% 45%;border-radius:16px;display:block}
+body.cl .lema{border-top:0;padding-top:40px}body.cl footer{background:#F3EDE2}body.cl .ai{border-top:0}
+.cl ::selection{background:#141005;color:#F3EDE2}
+.cl .btn{background:#070708;color:#F3EDE2;border-color:#070708}.cl .btn:hover{background:#26231c}
+.cl .btn.sec{background:transparent;color:#141005;border-color:#141005}
+.cl .pbox,.cl .cities,.cl .season{background:#FBF8F1}.cl .season{border-color:#C9B98F}
+.cl .clist li{background:#F3EDE2}.cl .clist li[data-e="disponible"]{border-color:#C9B98F}.cl .clist li.otra{border-color:#8A6D1F}
+.cl .ctools input,.cl .fld input,.cl .fld select{background-color:#fff;color:#141005}.cl form,.cl .ok{background:#FBF8F1;box-shadow:0 18px 40px rgba(20,16,5,.08)}
+.cl .pbox b,.cl .season .d b{color:#141005}
+.sticky{position:fixed;left:0;right:0;bottom:0;z-index:40;background:rgba(7,7,8,.94);backdrop-filter:blur(10px);border-top:1px solid rgba(214,178,94,.35);padding:10px 0 calc(10px + env(safe-area-inset-bottom,0px));transform:translateY(110%);transition:transform .25s}.sticky.on{transform:none}.sticky .wrap{display:flex;align-items:center;justify-content:space-between;gap:16px}.sticky .btn{padding:11px 22px;font-size:.9rem}.sticky .mono{color:var(--humo)}.sticky .mono b{color:var(--oro);font-weight:600}
+@media (max-width:900px){
+ body{font-size:16px}section{padding:38px 0}.wrap{padding:0 20px}.bar nav{display:none}.bar .wrap{gap:10px}.logo span{font-size:.82rem}
+ .hero{min-height:0}.hero .wrap{padding-top:38px;padding-bottom:40px}.hero .bg{width:100%}.hero .bg img{opacity:.5;object-position:50% 30%}.hero .bg::after{background:linear-gradient(0deg,var(--negro) 10%,rgba(7,7,8,.78) 55%,rgba(7,7,8,.45))}.hero .acts .btn{width:100%}
+ .prob .wrap,.ex .top,.temp .wrap,.apply .wrap{grid-template-columns:1fr;gap:14px}.cards,.pgrid,.cgrid{grid-template-columns:1fr}.steps{grid-template-columns:1fr 1fr}.step{padding:22px 16px 6px 0}
+ body.cl .hero{flex-direction:column;align-items:stretch}body.cl .hero .bg{position:relative;order:2;top:auto;bottom:auto;right:auto;width:auto;height:300px;margin:0 20px 34px;border-radius:999px 999px 16px 16px}body.cl .hero .wrap{padding-top:34px;padding-bottom:26px}
+ .strip .wrap{flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;scrollbar-width:none;white-space:nowrap;padding:0 20px}.strip .wrap::-webkit-scrollbar{display:none}
+ .faq .list{grid-template-columns:1fr}.faq details:nth-child(2){border-top:0}.card p{min-height:0}.season h3{font-size:1.25rem}
+ form{grid-template-columns:1fr;padding:22px 18px}.aibox{grid-template-columns:1fr}.clist{grid-template-columns:1fr 1fr}.clist li{flex-direction:column;align-items:flex-start;gap:3px;padding:10px 12px}.clist li.otra{padding:0}
+ .sticky .mono{display:none}.sticky .btn{width:100%;padding:14px 22px}
+ footer{padding-bottom:calc(92px + env(safe-area-inset-bottom,0px))}}
+@media (min-width:901px){footer{padding-bottom:90px}
+}
+@media (max-width:420px){.steps{grid-template-columns:1fr}.logo span{display:none}.season{grid-template-columns:1fr}.season .d{grid-row:auto;text-align:left;display:flex;align-items:baseline;gap:10px}}
+</style><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","inLanguage":"es","mainEntity":[{"@type":"Question","name":"¿Qué tengo que hacer yo?","acceptedAnswer":{"@type":"Answer","text":"Producir y entregar. También mandarnos fotos y videos de tus arreglos y mantener al día precios y disponibilidad. Del contenido, los anuncios y las ventas nos ocupamos nosotros."}},{"@type":"Question","name":"¿Quién paga los anuncios?","acceptedAnswer":{"@type":"Answer","text":"Tú, directo a Meta, desde tu propia cuenta de anuncios. Así ves cada dólar invertido. El presupuesto lo definimos juntos antes de empezar."}},{"@type":"Question","name":"¿Cuánto cuesta?","acceptedAnswer":{"@type":"Answer","text":"Un setup inicial de $1,000, que se paga una sola vez, y el 15% de las ventas a partir de la primera venta. No hay cuota mensual."}},{"@type":"Question","name":"¿Cómo se calcula el 15%?","acceptedAnswer":{"@type":"Answer","text":"Sobre las ventas. Cada orden queda registrada en un portal con fecha, cliente y monto, y cada semana recibes el corte."}},{"@type":"Question","name":"¿Puedo cambiar de paquete?","acceptedAnswer":{"@type":"Answer","text":"Sí. Puedes empezar con Redes o con Clientes y pasar al paquete completo cuando quieras."}},{"@type":"Question","name":"¿Por qué un mínimo de tres meses?","acceptedAnswer":{"@type":"Answer","text":"Porque el primer mes se construye: contenido, campañas y aprendizaje de tu clientela. Los resultados se miden a partir del segundo y el tercero."}},{"@type":"Question","name":"¿Tengo que dar mis contraseñas?","acceptedAnswer":{"@type":"Answer","text":"No. Nos agregas como socio en Meta Business y en tus cuentas, con los permisos necesarios. Las cuentas siguen a tu nombre y puedes retirar el acceso cuando quieras."}},{"@type":"Question","name":"¿Qué pasa si mi ciudad ya está ocupada?","acceptedAnswer":{"@type":"Answer","text":"Entras a la lista de espera. Si esa ciudad se libera, llamamos primero a quien está en la lista."}},{"@type":"Question","name":"¿Atienden en inglés?","acceptedAnswer":{"@type":"Answer","text":"Sí. En el paquete completo, nuestros closers atienden en español y en inglés, según le escriba el cliente."}},{"@type":"Question","name":"¿Funciona para una floristería pequeña?","acceptedAnswer":{"@type":"Answer","text":"Depende de tu capacidad de producción: si traemos más pedidos, tienes que poder cumplirlos. Eso lo revisamos en la llamada."}}]}</script></head><body class="cl">
+<header class="bar"><div class="wrap"><a class="logo" href="/"><img src="/assets/favicon-64.png?v=2" alt="" width="34" height="34"><span>LION SYSTEMS <b>GROUP</b></span></a>
+<nav aria-label="Secciones"><a href="#servicio">Paquetes</a><a href="#ciudades">Ciudades</a><a href="#como">Cómo funciona</a><a href="#precio">Precio</a><a href="#casos">Resultados</a><a href="#preguntas">Preguntas</a></nav>
+<a class="lang" href="/en/" hreflang="en">English</a><a class="btn" href="#aplica">Aplica para tu ciudad</a></div></header>
 <main>
-  <div class="wrap">
-    <div class="cab">
-      <img src="/assets/logo-emblema-1x1-web.jpg" alt="Lion Systems Group">
-      <h1 class="serif">LION SYSTEMS <span>GROUP</span></h1>
-      <p class="sub">Automatización con inteligencia artificial para negocios · AI automation for businesses. Miami, Florida.</p>
-      <p class="llc">Lion Systems Group LLC · Est. 2026</p>
-    </div>
-
-    <div class="puertas">
-      <a class="puerta" href="/ai/">
-        <span class="mono">Lion AI</span>
-        <h2>Lion <b>AI</b></h2>
-        <p>Sistemas de inteligencia artificial que responden a tus clientes en segundos, agendan citas y hacen seguimiento de cada venta — 24/7, en español e inglés.</p>
-        <span class="donde">Miami · South Florida</span>
-        <span class="ir">Para negocios / for businesses <span>→</span></span>
-      </a>
-    </div>
-  </div>
+<section class="hero"><div class="bg" aria-hidden="true"><img src="/assets/flores-hero.jpg" alt="" width="896" height="1120" fetchpriority="high"></div>
+<div class="wrap"><span class="mono">Lion Florist Partner · Una floristería por ciudad</span><h1>Tú haces los arreglos.<br><b>Nosotros llenamos tu agenda de pedidos.</b></h1><p class="sub">Redes, anuncios y closers que cierran cada venta. Tres paquetes, una sola floristería por ciudad. Tú solo te ocupas de producir.</p><div class="acts"><a class="btn" href="#aplica">Aplica para tu ciudad →</a><a class="btn sec" href="#como">Ver cómo funciona</a></div></div></section>
+<div class="strip"><div class="wrap"><span>Tres paquetes</span><i>◆</i><span>Setup único de $1,000</span><i>◆</i><span>15% desde la primera venta</span><i>◆</i><span>Una floristería por ciudad</span><i>◆</i><span>Arranque en 2 semanas</span></div></div>
+<section class="prob cl"><div class="wrap"><div><div class="kick"><span class="mono">El problema</span><i></i></div><h2>Los pedidos se pierden en los mensajes<br><b>que nadie alcanzó a contestar.</b></h2></div><p>Mientras armas un ramo, alguien pregunta el precio por Instagram. Cuando por fin contestas, ya le compró a otra floristería. No te falta talento ni producto: te falta un equipo que venda mientras tú trabajas.</p></div></section>
+<section id="servicio"><div class="wrap"><div class="kick"><span class="mono">Los paquetes</span><i></i></div><h2>Tres formas de trabajar<br><b>con Lion.</b></h2><p class="lead">Escoge hasta dónde quieres que lleguemos. Puedes empezar con uno y subir al completo cuando quieras.</p>
+<div class="cards"><article class="card"><span class="rom">I · Redes</span><h3>Manejo de redes sociales</h3><p>Nos encargamos de tu presencia: contenido todos los días con tus arreglos reales y la voz de tu marca.</p><ul><li>Reels, publicaciones e historias diarias</li><li>Instagram, Facebook y TikTok</li><li>Calendario de contenido mensual</li><li>Tú mandas fotos y videos; nosotros hacemos el resto</li></ul><a class="btn sec" href="#aplica" data-pk="Manejo de redes sociales">Aplicar con este paquete →</a></article><article class="card"><span class="rom">II · Clientes</span><h3>Adquisición de clientes</h3><p>Campañas pagas en Meta dirigidas a quien quiere comprar flores en tu ciudad. Tu equipo atiende los mensajes que llegan.</p><ul><li>Campañas en Facebook e Instagram</li><li>Creatividades y textos incluidos</li><li>Optimización semanal</li><li>Reporte de lo invertido y lo vendido</li></ul><a class="btn sec" href="#aplica" data-pk="Adquisición de clientes">Aplicar con este paquete →</a></article><article class="card top"><span class="tag">El más pedido</span><span class="rom">III · Completo</span><h3>Paquete completo</h3><p>Redes, campañas y closers que atienden cada mensaje y cierran la venta. Tú solo te preocupas por producir.</p><ul><li>Todo el paquete Redes</li><li>Todo el paquete Clientes</li><li>Closers bilingües que cotizan, dan seguimiento y cierran</li><li>La orden te llega lista para producir</li></ul><a class="btn " href="#aplica" data-pk="Paquete completo">Aplicar con este paquete →</a></article></div></div></section>
+<section class="ex cl" id="ciudades"><div class="wrap"><div class="top"><div><div class="kick"><span class="mono">Exclusividad</span><i></i></div><h2>Trabajamos con una sola<br><b>floristería por ciudad.</b></h2></div><p class="lead">No vamos a anunciar a dos floristerías frente al mismo cliente. Cuando una ciudad se ocupa, se cierra para las demás. Si la tuya ya está tomada, puedes entrar a la lista de espera.</p></div>
+<div class="cities"><div class="ctools"><input type="search" id="cq" placeholder="Busca tu ciudad" aria-label="Busca tu ciudad" autocomplete="off"><div class="leg"><span><i></i>16 disponibles</span><span><i class="o"></i>3 ocupadas</span></div></div>
+<ul class="clist" id="cl"><li data-e="ocupada" data-c="miami, fl"><b>Miami, FL</b><small>Ocupada</small></li><li data-e="ocupada" data-c="houston, tx"><b>Houston, TX</b><small>Ocupada</small></li><li data-e="disponible" data-c="fort lauderdale, fl"><b>Fort Lauderdale, FL</b><small>Disponible</small></li><li data-e="disponible" data-c="west palm beach, fl"><b>West Palm Beach, FL</b><small>Disponible</small></li><li data-e="disponible" data-c="orlando, fl"><b>Orlando, FL</b><small>Disponible</small></li><li data-e="disponible" data-c="tampa, fl"><b>Tampa, FL</b><small>Disponible</small></li><li data-e="disponible" data-c="jacksonville, fl"><b>Jacksonville, FL</b><small>Disponible</small></li><li data-e="disponible" data-c="naples, fl"><b>Naples, FL</b><small>Disponible</small></li><li data-e="disponible" data-c="dallas, tx"><b>Dallas, TX</b><small>Disponible</small></li><li data-e="disponible" data-c="san antonio, tx"><b>San Antonio, TX</b><small>Disponible</small></li><li data-e="disponible" data-c="austin, tx"><b>Austin, TX</b><small>Disponible</small></li><li data-e="disponible" data-c="atlanta, ga"><b>Atlanta, GA</b><small>Disponible</small></li><li data-e="disponible" data-c="charlotte, nc"><b>Charlotte, NC</b><small>Disponible</small></li><li data-e="disponible" data-c="new york, ny"><b>New York, NY</b><small>Disponible</small></li><li data-e="disponible" data-c="newark, nj"><b>Newark, NJ</b><small>Disponible</small></li><li data-e="ocupada" data-c="chicago, il"><b>Chicago, IL</b><small>Ocupada</small></li><li data-e="disponible" data-c="los angeles, ca"><b>Los Angeles, CA</b><small>Disponible</small></li><li data-e="disponible" data-c="phoenix, az"><b>Phoenix, AZ</b><small>Disponible</small></li><li data-e="disponible" data-c="las vegas, nv"><b>Las Vegas, NV</b><small>Disponible</small></li><li class="otra"><a href="#aplica">¿Otra ciudad? Aplica igual →</a></li></ul></div></div></section>
+<section id="como"><div class="wrap"><div class="kick"><span class="mono">Cómo funciona</span><i></i></div><h2>De la aplicación al arranque<br><b>en 2 semanas.</b></h2><div class="steps"><div class="step"><span class="rom">I</span><h3>Aplicas</h3><p>Llenas el formulario con los datos de tu floristería. Toma dos minutos.</p></div><div class="step"><span class="rom">II</span><h3>Hacemos una llamada</h3><p>Revisamos tu ciudad, tu capacidad de producción y si somos buen equipo. Sin compromiso.</p></div><div class="step"><span class="rom">III</span><h3>Firmamos y nos das accesos</h3><p>Acuerdo de 3 meses. Luego: Facebook, Instagram, WhatsApp y tu cuenta de anuncios. Entramos con permisos de socio; tus cuentas siguen siendo tuyas.</p></div><div class="step"><span class="rom">IV</span><h3>Arrancamos</h3><p>En 2 semanas tu paquete está funcionando: contenido publicándose, anuncios corriendo y closers atendiendo.</p></div></div></div></section>
+<section class="precio cl" id="precio"><div class="wrap"><div class="kick"><span class="mono">Precio</span><i></i></div><h2>Un pago inicial.<br><b>Después, solo cuando vendes.</b></h2><div class="pgrid"><div class="pbox"><b>$1,000</b><span>Setup inicial. Pago único para arrancar.</span></div><div class="pbox"><b>15%</b><span>de las ventas, a partir de tu primera venta.</span></div><div class="pbox"><b>3</b><span>meses de compromiso mínimo, por contrato.</span></div></div><ul class="pnotes"><li>Sin cuota mensual. Si no hay ventas, no hay comisión.</li><li>Los anuncios los pagas tú directo a Meta, con tu tarjeta. Nosotros no tocamos ese dinero ni le cobramos comisión.</li><li>Cada venta queda registrada en un portal donde ves las órdenes y el corte semanal.</li></ul></div></section>
+<section id="casos"><div class="wrap"><div class="kick"><span class="mono">Resultados</span><i></i></div><h2>Lo que ya pasa en las ciudades<br><b>donde trabaja Lion.</b></h2><div class="cgrid"><article class="caso"><h3>Houston</h3><div class="nums"><div><b>+1.2 millones</b><span>de views ganadas</span></div><div><b>+$9,800</b><span>de facturación extra al mes</span></div></div></article><article class="caso"><h3>Miami</h3><div class="nums"><div><b>+10 millones</b><span>de views ganadas</span></div><div><b>+$70,000</b><span>de facturación extra al mes</span></div></div></article><article class="caso"><h3>Chicago</h3><div class="nums"><div><b>+350 mil</b><span>de views ganadas</span></div><div><b>+$11,400</b><span>de facturación extra al mes</span></div></div></article></div></div></section>
+<section class="temp cl"><div class="wrap"><div><div class="kick"><span class="mono">Temporada</span><i></i></div><h2>Las fechas grandes<br><b>se preparan antes.</b></h2><p class="lead">El arranque toma 2 semanas. Para llegar a la temporada con todo ya funcionando, hay que aplicar antes de la fecha límite.</p><a class="btn" href="#aplica" style="margin-top:26px">Aplica para tu ciudad →</a></div>
+<div class="seasons"><div class="season" data-f="2027-02-14" data-l="2027-01-31"><div class="d"><b>·</b><span>días</span></div><h3>San Valentín · 14 de febrero</h3><p data-a="Aplica antes del 31 de enero." data-b="La fecha límite para esta temporada ya pasó.">Aplica antes del 31 de enero.</p></div><div class="season" data-f="2027-05-09" data-l="2027-04-25"><div class="d"><b>·</b><span>días</span></div><h3>Día de las Madres · 9 de mayo</h3><p data-a="Aplica antes del 25 de abril." data-b="La fecha límite para esta temporada ya pasó.">Aplica antes del 25 de abril.</p></div></div></div></section>
+<section class="faq" id="preguntas"><div class="wrap"><div class="kick"><span class="mono">Preguntas frecuentes</span><i></i></div><h2>Lo que nos preguntan<br><b>antes de aplicar.</b></h2><div class="list"><details><summary>¿Qué tengo que hacer yo?</summary><p>Producir y entregar. También mandarnos fotos y videos de tus arreglos y mantener al día precios y disponibilidad. Del contenido, los anuncios y las ventas nos ocupamos nosotros.</p></details><details><summary>¿Quién paga los anuncios?</summary><p>Tú, directo a Meta, desde tu propia cuenta de anuncios. Así ves cada dólar invertido. El presupuesto lo definimos juntos antes de empezar.</p></details><details><summary>¿Cuánto cuesta?</summary><p>Un setup inicial de $1,000, que se paga una sola vez, y el 15% de las ventas a partir de la primera venta. No hay cuota mensual.</p></details><details><summary>¿Cómo se calcula el 15%?</summary><p>Sobre las ventas. Cada orden queda registrada en un portal con fecha, cliente y monto, y cada semana recibes el corte.</p></details><details><summary>¿Puedo cambiar de paquete?</summary><p>Sí. Puedes empezar con Redes o con Clientes y pasar al paquete completo cuando quieras.</p></details><details><summary>¿Por qué un mínimo de tres meses?</summary><p>Porque el primer mes se construye: contenido, campañas y aprendizaje de tu clientela. Los resultados se miden a partir del segundo y el tercero.</p></details><details><summary>¿Tengo que dar mis contraseñas?</summary><p>No. Nos agregas como socio en Meta Business y en tus cuentas, con los permisos necesarios. Las cuentas siguen a tu nombre y puedes retirar el acceso cuando quieras.</p></details><details><summary>¿Qué pasa si mi ciudad ya está ocupada?</summary><p>Entras a la lista de espera. Si esa ciudad se libera, llamamos primero a quien está en la lista.</p></details><details><summary>¿Atienden en inglés?</summary><p>Sí. En el paquete completo, nuestros closers atienden en español y en inglés, según le escriba el cliente.</p></details><details><summary>¿Funciona para una floristería pequeña?</summary><p>Depende de tu capacidad de producción: si traemos más pedidos, tienes que poder cumplirlos. Eso lo revisamos en la llamada.</p></details></div></div></section>
+<section class="apply cl" id="aplica"><div class="wrap"><div><div class="kick"><span class="mono">Aplicación</span><i></i></div><h2>Aplica para<br><b>tu ciudad.</b></h2><p class="lead">Cuéntanos de tu floristería. Si tu ciudad está disponible, te llamamos para revisar si somos buen equipo.</p></div>
+<div id="fbox"><form id="fa" novalidate>
+<div class="fld"><label for="f-n">Tu nombre</label><input id="f-n" name="nombre" autocomplete="name" required maxlength="80"></div>
+<div class="fld"><label for="f-f">Nombre de tu floristería</label><input id="f-f" name="floristeria" autocomplete="organization" required maxlength="80"></div>
+<div class="fld"><label for="f-c">Ciudad y estado</label><input id="f-c" name="ciudad" autocomplete="address-level2" required maxlength="80" list="dl-c"><datalist id="dl-c"><option value="Miami, FL"><option value="Houston, TX"><option value="Fort Lauderdale, FL"><option value="West Palm Beach, FL"><option value="Orlando, FL"><option value="Tampa, FL"><option value="Jacksonville, FL"><option value="Naples, FL"><option value="Dallas, TX"><option value="San Antonio, TX"><option value="Austin, TX"><option value="Atlanta, GA"><option value="Charlotte, NC"><option value="New York, NY"><option value="Newark, NJ"><option value="Chicago, IL"><option value="Los Angeles, CA"><option value="Phoenix, AZ"><option value="Las Vegas, NV"></datalist></div>
+<div class="fld"><label for="f-i">Instagram de la floristería</label><input id="f-i" name="instagram" placeholder="@" autocapitalize="none" required maxlength="60"></div>
+<div class="fld full"><label for="f-v">Ventas mensuales aproximadas</label><select id="f-v" name="ventas" required><option value="">Elige un rango</option><option>Menos de $5,000</option><option>$5,000 a $10,000</option><option>$10,000 a $20,000</option><option>$20,000 a $40,000</option><option>Más de $40,000</option></select></div>
+<div class="fld full"><label for="f-p">Paquete que te interesa</label><select id="f-p" name="paquete"><option value="">Aún no sé, quiero que me orienten</option><option>Manejo de redes sociales</option><option>Adquisición de clientes</option><option>Paquete completo</option></select></div>
+<div class="fld full"><label for="f-w">Tu WhatsApp</label><input id="f-w" name="whatsapp" type="tel" inputmode="tel" autocomplete="tel" required maxlength="24" placeholder="+1"></div>
+<input class="hp" name="web" tabindex="-1" autocomplete="off" aria-hidden="true">
+<button class="btn" type="submit">Enviar aplicación →</button><p class="msg" id="fm">Solo usamos tus datos para contactarte sobre esta aplicación.</p></form></div></div></section>
+<section class="ai"><div class="wrap"><div class="aibox"><div><span class="mono">La tecnología detrás</span><h3>Lion AI</h3><p>Los sistemas de inteligencia artificial que usan nuestros closers para responder en segundos y no soltar ningún pedido. También se instalan en otros negocios.</p></div><a class="btn sec" href="/ai/">Conocer Lion AI →</a></div></div></section>
+<div class="band" aria-hidden="true"><div class="wrap"><img src="/assets/flores-banda.jpg" alt="" loading="lazy" width="896" height="448"></div></div>
+<section class="lema"><div class="wrap"><img src="/brand/assets/lion-emblem-black.png" alt="" loading="lazy" width="84" height="84"><p>Mientras tú diriges,<br><b>el león caza.</b></p><a class="btn" href="#aplica">Aplica para tu ciudad →</a></div></section>
 </main>
-
-<footer>
-  <div class="wrap">
-    <div>
-      <a href="mailto:isnel@lionsystemsgroup.com">isnel@lionsystemsgroup.com</a>
-      &nbsp;·&nbsp;
-      <a href="tel:+13468231378">(346) 823-1378</a>
-    </div>
-    <span class="fine">© 2026 Lion Systems Group LLC · Florida</span>
-  </div>
-</footer>
-
-</body>
-</html>
+<footer><div class="wrap"><div class="ln"><a href="mailto:isnel@lionsystemsgroup.com">isnel@lionsystemsgroup.com</a><a href="https://wa.me/13468231378" rel="noopener">WhatsApp (346) 823-1378</a><a href="/ai/">Lion AI</a><a href="/brand/">Guía de marca</a><a href="/en/" hreflang="en">English</a></div><span class="fine">© 2026 Lion Systems Group LLC · Miami, Florida</span></div></footer>
+<div class="sticky" id="st"><div class="wrap"><span class="mono"><b>Lion Florist Partner</b> · Una floristería por ciudad · Arranque en 2 semanas</span><a class="btn" href="#aplica">Aplica para tu ciudad →</a></div></div>
+<script>
+(function(){
+var TX={"falta":"Revisa los campos marcados.","enviando":"Enviando…","enviar":"Enviar aplicación →","okH":"Recibimos tu aplicación.","okP":"Te escribimos por WhatsApp en menos de un día hábil. Si quieres adelantar, mándanos tú el mensaje:","okBtn":"Escribir por WhatsApp","waMsg":"Hola, acabo de aplicar a Lion Florist Partner.","nota":"Solo usamos tus datos para contactarte sobre esta aplicación."};
+var q=document.getElementById("cq"),items=[].slice.call(document.querySelectorAll("#cl li"));
+if(q)q.addEventListener("input",function(){var v=q.value.trim().toLowerCase();items.forEach(function(li){li.hidden=!!v&&!!li.dataset.c&&li.dataset.c.indexOf(v)<0})});
+[].forEach.call(document.querySelectorAll(".season"),function(s){var hoy=new Date(),lim=new Date(s.dataset.l+"T23:59:59"),d=Math.ceil((lim-hoy)/864e5),p=s.querySelector("p");
+  if(d>=0){s.querySelector(".d b").textContent=d}else{var f=Math.ceil((new Date(s.dataset.f+"T23:59:59")-hoy)/864e5);if(f<0){s.hidden=true;return}s.querySelector(".d b").textContent=f;p.textContent=p.dataset.b}});
+var st=document.getElementById("st"),ap=document.getElementById("aplica");
+[].forEach.call(document.querySelectorAll("[data-pk]"),function(a){a.addEventListener("click",function(){var s=document.getElementById("f-p");if(s)s.value=a.dataset.pk})});
+function ss(){if(!st)return;var r=ap.getBoundingClientRect();st.classList.toggle("on",scrollY>260&&(r.top>innerHeight*.75||r.bottom<0))}addEventListener("scroll",ss,{passive:true});ss();
+var f=document.getElementById("fa"),m=document.getElementById("fm");
+f.addEventListener("submit",function(e){e.preventDefault();var d={},bad=false;
+  [].forEach.call(f.querySelectorAll("input[required],select[required]"),function(el){var v=el.value.trim();d[el.name]=v;var no=!v||(el.name==="whatsapp"&&v.replace(/\D/g,"").length<8);el.closest(".fld").classList.toggle("bad",no);if(no&&!bad){bad=true;el.focus()}});
+  if(bad){m.textContent=TX.falta;m.className="msg err";return}
+  if(f.web.value){return}
+  var b=f.querySelector("button");b.disabled=true;b.textContent=TX.enviando;
+  var body={cliente:"lion",origen:"Florist Partner · web (es)",nombre:d.nombre,telefono:d.whatsapp,negocio:d.floristeria,motivo:"Ciudad: "+d.ciudad,nota:"Paquete: "+(f.paquete.value||"por definir")+" · Instagram: "+d.instagram+" · Ventas mensuales: "+d.ventas+" · Ciudad: "+d.ciudad};
+  var fin=function(){var w="https://wa.me/13468231378?text="+encodeURIComponent(TX.waMsg+"\n"+d.nombre+" · "+d.floristeria+" · "+d.ciudad+"\nInstagram: "+d.instagram+"\n"+d.ventas+(f.paquete.value?"\n"+f.paquete.value:""));
+    var box=document.getElementById("fbox");box.innerHTML="";var o=document.createElement("div");o.className="ok";
+    var h=document.createElement("h3");h.textContent=TX.okH;var p=document.createElement("p");p.textContent=TX.okP;var a=document.createElement("a");a.className="btn";a.target="_blank";a.rel="noopener";a.href=w;a.textContent=TX.okBtn+" →";
+    o.appendChild(h);o.appendChild(p);o.appendChild(a);box.appendChild(o);o.scrollIntoView({block:"center"})};
+  if(false||/^(localhost|127\.)/.test(location.hostname)){console.log("VISTA PREVIA: no se envía",body);setTimeout(fin,500);return}
+  fetch("https://lion-ai.resonant-shroud-af6.workers.dev/lead",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}).catch(function(){}).then(fin);
+});
+})();
+</script></body></html>
