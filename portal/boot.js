@@ -11,6 +11,7 @@
   }).catch(() => {});
   function loginScreen(msg) {
     show("login");
+    if (!msg && window.LionImportar && LionImportar.pendiente()) msg = LionImportar.mensajeEntrada;
     $("loginErr").textContent = msg || "";
     setTimeout(() => $("pw").focus(), 30);
   }
@@ -53,6 +54,11 @@
     try { me = (await Lion.call("/me", { raw: true })).me; }
     catch (e) { if (e.status === 401) return; return loginScreen("No hay conexión con el servidor. Revisa tu internet."); }
     Lion.me = me;
+    // enlace de una orden del chat de órdenes (#abba=...): se confirma antes de abrir cualquier portal
+    if (window.LionImportar && LionImportar.pendiente()) {
+      show("adminApp");
+      return LionImportar.mostrar($("adminApp"), me, () => location.reload());
+    }
     if (me.role === "admin") {
       if (Lion.viewing && Lion.viewing !== me.id) {
         try {
