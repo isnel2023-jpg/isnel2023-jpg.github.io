@@ -297,9 +297,41 @@ function productStats(arr){
   r.ticket=r.orders?r.total/r.orders:0;
   return r;
 }
+const FU_DOW=[1,4]; // lunes y jueves
+const dowOfKey=(k)=>new Date(k+"T12:00:00Z").getUTCDay();
+const isFuDay=(k)=>FU_DOW.includes(dowOfKey(k||today()));
+function nextFuDay(k){let d=addDays(k||today(),1);for(let i=0;i<7&&!FU_DOW.includes(dowOfKey(d));i++)d=addDays(d,1);return atHour(d,16)}
+const fuDoneToday=()=>{const k=today();return Object.values(S.leads).filter(l=>(l.history||[]).some(h=>h.day===k&&(h.kind==="call"||h.kind==="chat")&&!h.isNew)).length};
+function fuRow(){
+  if(!GOAL_CHAT)return "";
+  if(!isFuDay(today())){const left=fuQueue().length;return left?goalRow("Follow-ups pendientes de días anteriores",0,left,"Hoy no toca follow-up (solo lunes y jueves), pero estos quedaron sin hacer"):""}
+  const done=fuDoneToday(),left=fuQueue().length;
+  return goalRow("Follow-ups de hoy · lunes y jueves",done,Math.max(1,done+left),"A todos los clientes que tocan hoy (también a los que ya compraron), por WhatsApp, Messenger, Instagram o llamada, hasta que digan claramente que no");
+}
+function pedirNoInteres(l,ch){
+  if(S.openLead!==l.id)openLead(l.id);
+  const slot=document.getElementById("saleSlot");if(!slot)return;
+  slot.innerHTML=`<div class="panel" style="background:var(--bad-soft);border-color:var(--bad)"><h3>¿Cómo te dijo el cliente que no quiere?</h3>
+    <p class="muted" style="margin:0;font-size:.85rem">Solo pasa a “No interesado” si el cliente te dijo claramente que no quiere. Si no responde, sigue recibiendo follow-up los lunes y jueves.</p>
+    <div class="fld"><label for="niCanal">Por dónde te lo dijo</label><select id="niCanal"><option value="">Escoge…</option><option>Llamada</option><option>WhatsApp</option><option>Messenger</option><option>Instagram</option><option>Otro</option></select></div>
+    <div class="fld"><label for="niComo">Qué te dijo, con sus palabras</label><textarea id="niComo" rows="3" placeholder="Ej: “No gracias, ya compré en otro lado, no me escriban más”"></textarea></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" type="button" id="niOk" style="background:var(--bad);color:#fff;border-color:var(--bad)">Pasar a No interesado</button><button class="btn" type="button" id="niNo">Cancelar</button></div></div>`;
+  slot.scrollIntoView({block:"nearest"});
+  const g=(id)=>document.getElementById(id);
+  g("niNo").onclick=()=>{slot.innerHTML="";const s=g("dlStage");if(s)s.value=(S.leads[l.id]||l).stage};
+  g("niOk").onclick=async()=>{
+    const canal=g("niCanal").value,como=g("niComo").value.trim();
+    if(!canal){toast("Escoge por dónde te dijo que no.");return}
+    if(como.length<8){toast("Escribe qué te dijo el cliente, con sus palabras.");return}
+    slot.innerHTML="";const cur=S.leads[l.id]||l;
+    if(ch)await logCall(cur,"no_interesado",ch,{canal,como});else await changeStage(cur,"frio",{canal,como});
+  };
+}
+const noInteresDe=(motivo)=>({t:Date.now(),como:motivo.como,canal:motivo.canal,por:SHORT});
+const noInteresTxt=(motivo)=>"No interesado · cómo lo dijo"+(motivo.canal?" ("+motivo.canal+")":"")+": «"+motivo.como+"»";
 function fuQueue(){
   const end=atHour(addDays(today(),1),0);
-  return Object.values(S.leads).filter(l=>l.nextFU&&l.nextFU<end&&!["vendido","frio"].includes(l.stage))
+  return Object.values(S.leads).filter(l=>l.nextFU&&l.nextFU<end&&l.stage!=="frio")
     .sort((a,b)=>(PRIORITY[a.stage]-PRIORITY[b.stage])||(a.nextFU-b.nextFU));
 }
 function newQueue(){
@@ -480,7 +512,7 @@ function vHoy(){
         ${CFG.goals.calls?goalRow("Llamadas con clientes interesados",c.nw+c.fu,CFG.goals.calls,"Es lo que más se mide · solo cuentan las que marcas con “Ya lo llamé”"):""}
         ${GOAL_NEW?goalRow("Llamadas a leads nuevos",c.nw,GOAL_NEW,"Solo cuentan las que marcas con “Ya lo llamé” · incluye la base antigua · máximo 2 llamadas por lead al día"):""}
         ${GOAL_FU?goalRow("Follow-ups por llamada",c.fu,GOAL_FU,"Leads que ya contactaste antes · solo cuentan con “Ya lo llamé”"):""}
-        ${GOAL_CHAT?goalRow(CFG.chatLabel||"Chats con clientes en inglés",c.chats,GOAL_CHAT,CFG.chatSub||`Se cuentan aparte, no suman a las llamadas · ${c.cn} nuevos · ${c.cf} follow-ups`):""}
+        ${fuRow()}
         ${ctGoalRows()}
         ${CONTENT.map(x=>goalRow(x.n,ct[x.k]||0,x.goal,x.sub,x.k)).join("")}
         ${SHOW_THEME?goalRow("Mensajes ABBA respondidos",d.abbaAnswered||0,Math.max(1,d.abbaAnswered||0),"Toca + por cada lead de ABBA que respondas","abbaAnswered"):""}
@@ -509,7 +541,7 @@ function vHoy(){
 
 // ---------- leads: kanban ----------
 function leadCard(l){
-  const late=l.nextFU&&l.nextFU<Date.now()&&!["vendido","frio"].includes(l.stage);
+  const late=l.nextFU&&l.nextFU<Date.now()&&l.stage!=="frio";
   const due=l.nextFU&&dayKey(l.nextFU)===today();
   const tk=openTasksFor(l.id);
   const calls=(l.history||[]).filter(h=>h.kind==="call"&&h.day===today()).length;
@@ -615,10 +647,11 @@ function bindBoard(){
       }}));
   });
 }
-async function changeStage(l,to){
+async function changeStage(l,to,motivo){
+  if(to==="frio"&&!motivo){render();pedirNoInteres(l,null);return}
   const n={...l,stage:to,history:[...(l.history||[]),{t:Date.now(),day:today(),kind:"stage",text:"Etapa → "+STAGES[to].n}]};
-  if(["frio","vendido"].includes(to))n.nextFU=null;
-  if(to!=="nuevo"&&(n.fuStep||0)===0&&!["frio","vendido"].includes(to)){n.fuStep=1;if(!n.nextFU)n.nextFU=atHour(addDays(today(),1),16)}
+  if(to==="frio"){n.nextFU=null;n.noInteres=noInteresDe(motivo);n.history.push({t:Date.now()+1,day:today(),kind:"stage",text:noInteresTxt(motivo)})}
+  if(to!=="nuevo"&&to!=="frio"&&(!n.nextFU||l.stage==="frio")){if((n.fuStep||0)===0)n.fuStep=1;n.nextFU=nextFuDay(today())}
   S.leads[n.id]=n;render();await save("leads",n);toast("Movido a "+STAGES[to].n);
 }
 
@@ -793,7 +826,7 @@ No inventes datos que no aparezcan.${txt?"\n\nTexto de la orden:\n"+txt.slice(0,
       natQty:Math.max(0,Math.round(nz($("Nat").value))),dyeQty:Math.max(0,Math.round(nz($("Dye").value))),extras,extrasAmt:nz($("ExtAmt").value),deliveryAmt:nz($("DelAmt").value),
       notes:$("Notes").value.trim(),orderText:($("Txt").value.trim()||pdfText||"").slice(0,4000),total,paid,status:full?"pagada":"pendiente",saleDay:k,paidDay:full?k:null,deliveryDay:$("Del").value||k,delivered:false,fileId,fileType,created:Date.now(),payments:paid?[{t:Date.now(),amount:paid}]:[],log:[{t:Date.now(),text:`Orden subida · ${money(total)} · pagado ${money(paid)}`}]};
     S.sales[s.id]=s;S.draft=null;
-    if(leadId&&S.leads[leadId]){const l=S.leads[leadId];const n={...l,stage:full?"vendido":"pendiente_pago",nextFU:null,amount:total,history:[...(l.history||[]),{t:Date.now(),day:k,kind:"note",text:`Orden ${money(total)} · entrega ${fmtDay(s.deliveryDay)}${full?" · pagada completa":` · abonó ${money(paid)}`}`}]};if((n.fuStep||0)===0)n.fuStep=1;S.leads[n.id]=n;await save("leads",n)}
+    if(leadId&&S.leads[leadId]){const l=S.leads[leadId];const n={...l,stage:full?"vendido":"pendiente_pago",nextFU:nextFuDay(k),amount:total,history:[...(l.history||[]),{t:Date.now(),day:k,kind:"note",text:`Orden ${money(total)} · entrega ${fmtDay(s.deliveryDay)}${full?" · pagada completa":` · abonó ${money(paid)}`}`}]};if((n.fuStep||0)===0)n.fuStep=1;S.leads[n.id]=n;await save("leads",n)}
     if(S.openLead)closeLead();
     render();await save("sales",s);
     toast(full?`Orden subida y pagada${COMMISSION?" · comisión "+money(commissionOf(s)):""}`:`Orden subida · por cobrar ${money(total-paid)} · te aviso el ${fmtDay(s.deliveryDay)}`);
@@ -831,7 +864,7 @@ async function markPaidFull(s){
   const k=today();
   const n={...s,paid:s.total,status:"pagada",paidDay:s.paidDay||k,addons:(s.addons||[]).map(e=>e.sep&&!e.settledDay?{...e,settledDay:k}:e),payments:[...(s.payments||[]),{t:Date.now(),amount:s.total-s.paid}],log:[...(s.log||[]),{t:Date.now(),text:"Pago completo confirmado"}]};
   S.sales[n.id]=n;
-  if(n.leadId&&S.leads[n.leadId]){const l=S.leads[n.leadId];const nl={...l,stage:"vendido",nextFU:null,history:[...(l.history||[]),{t:Date.now(),day:k,kind:"note",text:"Pago completo recibido"}]};S.leads[nl.id]=nl;await save("leads",nl)}
+  if(n.leadId&&S.leads[n.leadId]){const l=S.leads[n.leadId];const nl={...l,stage:"vendido",nextFU:l.nextFU||nextFuDay(k),history:[...(l.history||[]),{t:Date.now(),day:k,kind:"note",text:"Pago completo recibido"}]};S.leads[nl.id]=nl;await save("leads",nl)}
   render();await save("sales",n);
   toast(COMMISSION?`Pagada completa · comisión ${money(paidBetween(k,k).filter(x=>x.id===n.id).reduce((a,x)=>a+commissionOf(x),0))} ganada hoy`:"Pagada completa");
 }
@@ -1132,7 +1165,7 @@ function vGuia(){
       <li>Entra siempre con tu contraseña personal (no la compartas). Si sale un aviso rojo de “NO SE GUARDÓ”, avísale a Isnel de inmediato.</li>
       ${SHOW_THEME?`<li>Revisa el tema de contenido del día y publica según ese tema.</li>`:""}
       <li>Registra o importa los leads. Llama cada lead máximo 2 veces el mismo día.</li>
-      <li>Después de llamar a un lead toca <b>“Ya lo llamé”</b> y escoge cómo te fue. Solo eso suma a la meta de llamadas; agregar el lead no cuenta como llamada. El follow-up se agenda solo: días 1, 2, 3, 4 y 5, y después días 7, 14, 21 y 30. Si no le interesa, va a “No interesado / frío”.</li>
+      <li>Después de llamar a un lead toca <b>“Ya lo llamé”</b> y escoge cómo te fue. Solo eso suma a la meta de llamadas; agregar el lead no cuenta como llamada. El follow-up se agenda solo para el siguiente lunes o jueves, a todos los clientes (también a los que ya compraron), hasta que pasen a “No interesado”. Solo pasa a “No interesado” si el cliente te dice claramente que no quiere: el portal te pregunta qué te dijo y queda registrado.</li>
       <li>Los clientes en inglés se marcan con idioma “Inglés” y se contactan por chat: toca <b>“Le escribí por chat”</b>. Los chats se cuentan aparte, no suman a las llamadas.</li>
       <li>Cada venta: sube el PDF de la orden (el mismo que mandas a producción) con su <b>número de orden</b>. La IA llena todo; tú revisas y subes.</li>
       <li>Si no pagó todo, el día de la entrega el portal te pide confirmar el pago.${COMMISSION?" Ahí se gana la comisión.":""}</li>
@@ -1151,7 +1184,7 @@ function vGuia(){
     <table class="t"><thead><tr><th>Qué</th><th class="r">Día</th><th class="r">Semana</th></tr></thead><tbody>
     ${CFG.goals.calls?`<tr><td>Llamadas con clientes interesados</td><td class="r">${CFG.goals.calls}</td><td class="r">${CFG.goals.calls*5}</td></tr>`:""}${GOAL_NEW?`<tr><td>Llamadas a leads nuevos</td><td class="r">${GOAL_NEW}</td><td class="r">${GOAL_NEW*5}</td></tr>`:""}
     ${GOAL_FU?`<tr><td>Follow-ups</td><td class="r">${GOAL_FU}</td><td class="r">${GOAL_FU*5}</td></tr>`:""}
-    ${GOAL_CHAT?`<tr><td>${esc(CFG.chatLabel||"Chats con clientes en inglés")}</td><td class="r">${GOAL_CHAT}</td><td class="r">${GOAL_CHAT*5}</td></tr>`:""}
+    ${GOAL_CHAT?`<tr><td>Follow-ups a todos los clientes (hasta que digan que no)</td><td class="r">Lunes y jueves</td><td class="r">2 veces</td></tr>`:""}
     ${ctGuideRows()}
     ${LEGACY?`<tr><td>Historias + post Gaby</td><td class="r">3 + 1</td><td class="r">15 + 5</td></tr>
     <tr><td>Historias + post Ruiz</td><td class="r">3 + 1</td><td class="r">15 + 5</td></tr>
@@ -1168,7 +1201,7 @@ function vGuia(){
       <li>Importa la lista desde Leads → “Importar lista”, con origen “Base antigua”.</li>
       <li>Las llamadas a la base cuentan como llamadas a leads nuevos.</li>
       <li>Los leads que entran hoy por anuncios van primero; la base se llama en los ratos libres.</li>
-      <li>Filtra: si no le interesa, arrástralo a “No interesado / frío”.</li>
+      <li>Si el cliente te dice claramente que no quiere, arrástralo a “No interesado / frío” y escribe qué te dijo. Si solo no responde, sigue en follow-up los lunes y jueves.</li>
       <li>Al principio agrega a mano solo los leads importantes que van entrando.</li>
     </ul>
   </section>`:""}
@@ -1215,7 +1248,7 @@ function openLead(id,keep){
     <div class="drawer-b">
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="num" style="font-size:1.1rem;user-select:all">${esc(l.phone||"Sin número")}</span>${l.phone?`<button class="btn sm" type="button" data-copytxt="${esc(l.phone)}">Copiar</button><a class="btn sm" href="https://wa.me/${esc(wa)}" target="_blank" rel="noopener">WhatsApp</a>`:""}</div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="lbl">Idioma</span><select id="dlLang" aria-label="Idioma del cliente" style="border:1px solid var(--line);border-radius:8px;padding:4px 8px;background:var(--bg)">${Object.entries(LANGS).map(([k2,v])=>`<option value="${k2}" ${(l.lang||"es")===k2?"selected":""}>${v}</option>`).join("")}</select>${en?`<span class="pill warn">Cliente en inglés: contáctalo por chat</span>`:""}</div>
-      <div><span class="lbl">${isNew?`Primer contacto${en?"":` · llamada ${Math.min(todayNew+1,2)} de 2 hoy`}`:`Follow-up ${Math.min(l.fuStep,FU_N)} de ${FU_N}`}</span>
+      <div><span class="lbl">${isNew?`Primer contacto${en?"":` · llamada ${Math.min(todayNew+1,2)} de 2 hoy`}`:`Follow-up ${l.fuStep} · lunes y jueves`}</span>
       ${en?chatBox+callBox:callBox+chatBox}
       <button class="btn ok" type="button" data-out="vendio" style="width:100%;margin-top:8px;justify-content:center">Vendí · subir orden</button></div>
       <div id="saleSlot"></div>
@@ -1232,26 +1265,27 @@ function openLead(id,keep){
 function closeLead(){S.openLead=null;layer.innerHTML="";if(S.draft&&S.draft.p==="dof")S.draft=null}
 const OUT_TXT={interesado:"Contestó, interesado",contesto:"Contestó, lo va a pensar",no_contesto:"No contestó",no_interesado:"No le interesa"};
 const CHAT_TXT={interesado:"Respondió, interesado",contesto:"Respondió, lo va a pensar",no_contesto:"No respondió",no_interesado:"No le interesa"};
-async function logCall(l,out,ch){
+async function logCall(l,out,ch,motivo){
+  if(out==="no_interesado"&&!motivo){pedirNoInteres(l,ch);return}
   const now=Date.now(),k=today(),isNew=(l.fuStep||0)===0,chat=ch==="chat";
   const n={...l,history:[...(l.history||[])]};
   const prior=newCallsToday(l,k);
   n.history.push(chat
-    ?{t:now,day:k,kind:"chat",isNew,outcome:out,text:(isNew?"Chat (nuevo): ":`Chat follow-up ${Math.min(l.fuStep,FU_N)}: `)+CHAT_TXT[out]}
-    :{t:now,day:k,kind:"call",isNew,outcome:out,text:(isNew?`Llamada ${prior+1} (nuevo): `:`Follow-up ${Math.min(l.fuStep,FU_N)} por llamada: `)+OUT_TXT[out]});
+    ?{t:now,day:k,kind:"chat",isNew,outcome:out,text:(isNew?"Chat (nuevo): ":`Chat follow-up ${l.fuStep}: `)+CHAT_TXT[out]}
+    :{t:now,day:k,kind:"call",isNew,outcome:out,text:(isNew?`Llamada ${prior+1} (nuevo): `:`Follow-up ${l.fuStep} por llamada: `)+OUT_TXT[out]});
   let msg=chat?"Chat registrado":"Llamada registrada";
-  if(out==="no_interesado"){n.stage="frio";n.nextFU=null;if(isNew)n.fuStep=1;msg="Movido a No interesado"}
+  if(out==="no_interesado"){n.stage="frio";n.nextFU=null;if(isNew)n.fuStep=1;n.noInteres=noInteresDe(motivo);n.history.push({t:now+1,day:k,kind:"stage",text:noInteresTxt(motivo)});msg="Movido a No interesado"}
   else if(out==="interesado"||out==="contesto"){
     n.stage=out==="interesado"?"interesado":"contactado";
-    if(isNew){n.fuStep=1;n.nextFU=atHour(addDays(k,1),16)}else advanceFU(n,k);
-    msg=n.nextFU?"Follow-up agendado: "+fmtWhen(n.nextFU):"Sin más follow-ups: pasa a frío";
+    if(isNew){n.fuStep=1;n.nextFU=nextFuDay(k)}else advanceFU(n,k);
+    msg="Siguiente follow-up: "+fmtWhen(n.nextFU);
   }else if(out==="no_contesto"){
     if(n.stage==="nuevo")n.stage="sin_respuesta";
-    if(isNew&&chat){n.fuStep=1;n.nextFU=atHour(addDays(k,1),16);msg="Sin respuesta al chat. Follow-up mañana"}
+    if(isNew&&chat){n.fuStep=1;n.nextFU=nextFuDay(k);msg="Sin respuesta al chat. Siguiente follow-up: "+fmtWhen(n.nextFU)}
     else if(isNew){
-      if(prior+1>=2){n.fuStep=1;n.nextFU=atHour(addDays(k,1),16);msg="2 llamadas hoy. Mándale WhatsApp; follow-up mañana"}
+      if(prior+1>=2){n.fuStep=1;n.nextFU=nextFuDay(k);msg="2 llamadas hoy. Mándale WhatsApp; siguiente follow-up: "+fmtWhen(n.nextFU)}
       else{n.nextFU=null;msg="Vuelve a llamarlo más tarde hoy"}
-    }else{advanceFU(n,k);msg=n.nextFU?"Sin respuesta. Siguiente follow-up: "+fmtWhen(n.nextFU):`Los ${FU_N} follow-ups sin respuesta: pasa a frío`}
+    }else{advanceFU(n,k);msg="Sin respuesta. Siguiente follow-up: "+fmtWhen(n.nextFU)}
   }
   S.leads[n.id]=n;render();await save("leads",n);toast(msg);
 }
@@ -1259,9 +1293,7 @@ const FU_DAYS=[1,2,3,4,5,7,14,21,30], FU_N=FU_DAYS.length;
 function fuAnchor(n){const h=(n.history||[]).filter(x=>(x.kind==="call"||x.kind==="chat")&&x.day).sort((a,b)=>a.t-b.t)[0];return (h&&h.day)||n.createdDay||today()}
 function advanceFU(n,k){
   const step=n.fuStep||1; // follow-up que se acaba de hacer
-  if(step>=FU_N){n.fuStep=FU_N+1;n.nextFU=null;if(!["pendiente_pago","vendido"].includes(n.stage))n.stage="frio";return}
-  const gap=FU_DAYS[step]-FU_DAYS[step-1], cal=addDays(fuAnchor(n),FU_DAYS[step]), min=addDays(k,gap);
-  n.fuStep=step+1;n.nextFU=atHour(cal>min?cal:min,16);
+  n.fuStep=step+1;n.nextFU=nextFuDay(k); // lunes y jueves, sin límite: solo sale con “No interesado”
 }
 function bindDrawer(l){
   layer.querySelectorAll("[data-close]").forEach(e=>e.onclick=closeLead);
@@ -2135,14 +2167,15 @@ const SELLERS = { santi: "Santi", "abba-santi": "Santi", "ruiz-1": "Jackeline", 
 const sellerOf = (s) => s && (s.sellerName || SELLERS[s.by || (s.by === undefined && CFG.legacyOwner) || ""] || "");
 async function loadTeam(){try{S.team=await P.call("/equipo",{raw:true});const a=document.activeElement;if(S.tab==="hoy"&&!(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName))&&!layer.innerHTML)render()}catch(e){}}
 function teamPanel(){
-  const t=S.team;if(!t||!t.empresas)return "";
-  const pct=(v,g)=>Math.min(100,Math.round(v/g*100));
-  const next=t.niveles.find(n=>t.total<n.at);
-  return `<section class="panel"><div class="panel-h"><h2>🎯 ${esc(t.name)} · ${fmtMonth(t.month)}</h2><span class="muted">${t.active?"En conjunto entre las 3 empresas":"Empieza en diciembre"}</span></div>
-    <div class="comp-rows">${t.empresas.map(e=>`<div class="comp-row"><span class="comp-pos">${e.total>=e.goal?"✅":"·"}</span><span class="comp-name">${esc(e.name)}<small class="muted">${e.orders} órdenes</small></span><span class="comp-bar"><i style="width:${pct(e.total,e.goal)}%"></i></span><b class="num">${money(e.total)} <span class="muted" style="font-weight:400">/ ${money(e.goal)}</span></b></div>`).join("")}</div>
-    <div style="font-size:1.05rem"><b>Entre las 3: ${money(t.total)}</b> de ${money(t.goal)}</div>
-    <div style="display:flex;gap:6px;flex-wrap:wrap">${t.niveles.map(n=>`<span class="pill ${t.total>=n.at?"on":""}">${money(n.at)} → ${esc(n.label)}</span>`).join("")}</div>
-    <div class="muted" style="font-size:.8rem">${t.ganado?`¡Van ganando: <b>${esc(t.ganado.label)}</b>!`:""}${next?` Faltan <b>${money(next.at-t.total)}</b> para ${esc(next.label.toLowerCase())}.`:""} Los bonos no se suman: vale el más alto alcanzado.</div>
+  const t=S.team;if(!t)return "";
+  if(!t.personas)return "";
+  const list=t.yo?t.personas.filter(p=>p.name===t.yo):t.personas;if(!list.length)return "";
+  const top=t.niveles[t.niveles.length-1].at,pct=(v)=>Math.min(100,Math.round(v/top*100));
+  return `<section class="panel"><div class="panel-h"><h2>🎯 ${t.yo?"Tu meta del mes":"Meta individual del mes"} · ${fmtMonth(t.month)}</h2><span class="muted">Cuenta lo que vendes tú en el mes</span></div>
+    ${list.map(p=>`<div class="comp-rows"><div class="comp-row"><span class="comp-pos">${p.ganado?"✅":"·"}</span><span class="comp-name">${esc(p.name)}<small class="muted">${p.orders} órdenes</small></span><span class="comp-bar"><i style="width:${pct(p.total)}%"></i></span><b class="num">${money(p.total)}</b></div></div>
+    <div class="muted" style="font-size:.85rem">${p.ganado?`¡${t.yo?"Vas":"Va"} ganando el <b>${esc(p.ganado.label.toLowerCase())}</b>!`:""}${p.next?` Faltan <b>${money(p.next.at-p.total)}</b> para el ${esc(p.next.label.toLowerCase())}.`:" ¡Llegó al nivel más alto!"}</div>`).join("")}
+    <div style="display:flex;gap:6px;flex-wrap:wrap">${t.niveles.map(n=>`<span class="pill ${list.length===1&&list[0].total>=n.at?"on":""}">${money(n.at)} → ${esc(n.label)}</span>`).join("")}</div>
+    <div class="muted" style="font-size:.8rem">Los bonos no se suman: vale el nivel más alto que alcances. Aparte siguen tu base de $200 y tu 2%.</div>
   </section>`;
 }
 // Aporte para la reunión del lunes (4 a 8 p. m.): ideas, estrategias y mejoras de la semana

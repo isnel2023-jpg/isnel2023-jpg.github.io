@@ -11,11 +11,11 @@
   async function paintTeam() {
     const el = document.getElementById("aTeam"); if (!el) return;
     let t; try { t = await api("/equipo"); } catch (e) { return; }
-    const pct = (v, g) => Math.min(100, Math.round((v / g) * 100)), next = t.niveles.find((n) => t.total < n.at);
-    el.innerHTML = `<section class="panel"><div class="panel-h"><h2>🎯 ${esc(t.name)} · ${esc(t.month)}</h2><span class="muted">${t.active ? "En conjunto entre las 3 empresas" : "Empieza en diciembre"}</span></div>
-      <div class="comp-rows">${t.empresas.map((e) => `<div class="comp-row"><span class="comp-pos">${e.total >= e.goal ? "✅" : "·"}</span><span class="comp-name">${esc(e.name)}<small class="muted">${e.orders} órdenes</small></span><span class="comp-bar"><i style="width:${pct(e.total, e.goal)}%"></i></span><b class="num">${money(e.total)} / ${money(e.goal)}</b></div>`).join("")}</div>
-      <div><b>Entre las 3: ${money(t.total)}</b> de ${money(t.goal)}${t.ganado ? ` · van ganando <b>${esc(t.ganado.label)}</b>` : ""}${next ? ` · faltan ${money(next.at - t.total)} para ${esc(next.label.toLowerCase())}` : ""}</div>
-      <p class="muted" style="margin:0;font-size:.85rem">Niveles: ${t.niveles.map((n) => `${money(n.at)} → ${esc(n.label)}`).join(" · ")}. No se suman: vale el más alto. El bono es para cada vendedor.</p></section>`;
+    if (!t || !t.personas) return;
+    const top = t.niveles[t.niveles.length - 1].at, pct = (v) => Math.min(100, Math.round((v / top) * 100));
+    el.innerHTML = `<section class="panel"><div class="panel-h"><h2>🎯 Meta individual · ${esc(t.month)}</h2><span class="muted">Cada vendedor por su cuenta</span></div>
+      <div class="comp-rows">${t.personas.map((p) => `<div class="comp-row"><span class="comp-pos">${p.ganado ? "✅" : "·"}</span><span class="comp-name">${esc(p.name)}<small class="muted">${p.orders} órdenes${p.ganado ? " · " + esc(p.ganado.label) : ""}</small></span><span class="comp-bar"><i style="width:${pct(p.total)}%"></i></span><b class="num">${money(p.total)}${p.next ? ` <span class="muted" style="font-weight:400">faltan ${money(p.next.at - p.total)}</span>` : ""}</b></div>`).join("")}</div>
+      <p class="muted" style="margin:0;font-size:.85rem">Niveles: ${t.niveles.map((n) => `${money(n.at)} → ${esc(n.label)}`).join(" · ")}. No se suman: vale el más alto. Aparte, base de $200 y 2%.</p></section>`;
   }
   async function paintComp() {
     const el = document.getElementById("aComp"); if (!el) return;
