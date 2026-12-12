@@ -748,6 +748,13 @@ section, .sec-line{ overflow-x:clip }
       + (dolores ? '\nMe está doliendo: ' + dolores + '.' : '')
       + (detalle ? '\nDetalle: ' + detalle : '')
       + '\nQuiero saber cómo lo automatizamos con Lion AI.';
+    /* El lead se guarda y avisa por Telegram y correo aunque la persona no termine de mandar el WhatsApp */
+    try {
+      fetch('https://lion-ai.resonant-shroud-af6.workers.dev/lead', { method: 'POST', keepalive: true,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cliente: 'lion', aviso: true, origen: 'Formulario Lion AI · web', nombre: nombre, negocio: negocio,
+          motivo: dolores, nota: detalle + ' (no deja teléfono: llega por WhatsApp si envía el mensaje)' }) }).catch(function () {});
+    } catch (err) {}
     window.open('https://wa.me/13468231378?text=' + encodeURIComponent(msg), '_blank');
   });
 })();

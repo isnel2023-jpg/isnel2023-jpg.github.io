@@ -174,13 +174,16 @@ f.addEventListener("submit",function(e){e.preventDefault();var d={},bad=false;
   if(bad){m.textContent=TX.falta;m.className="msg err";return}
   if(f.web.value){return}
   var b=f.querySelector("button");b.disabled=true;b.textContent=TX.enviando;
-  var body={cliente:"lion",origen:"Florist Partner · web (es)",nombre:d.nombre,telefono:d.whatsapp,negocio:d.floristeria,motivo:"Ciudad: "+d.ciudad,nota:"Paquete: "+(f.paquete.value||"por definir")+" · Instagram: "+d.instagram+" · Ventas mensuales: "+d.ventas+" · Ciudad: "+d.ciudad};
-  var fin=function(){var w="https://wa.me/13468231378?text="+encodeURIComponent(TX.waMsg+"\n"+d.nombre+" · "+d.floristeria+" · "+d.ciudad+"\nInstagram: "+d.instagram+"\n"+d.ventas+(f.paquete.value?"\n"+f.paquete.value:""));
+  var body={cliente:"lion",aviso:true,origen:"Florist Partner · web (es)",nombre:d.nombre,telefono:d.whatsapp,negocio:d.floristeria,motivo:"Ciudad: "+d.ciudad,nota:"Paquete: "+(f.paquete.value||"por definir")+" · Instagram: "+d.instagram+" · Ventas mensuales: "+d.ventas+" · Ciudad: "+d.ciudad};
+  var fin=function(fallo){var w="https://wa.me/13468231378?text="+encodeURIComponent(TX.waMsg+"\n"+d.nombre+" · "+d.floristeria+" · "+d.ciudad+"\nInstagram: "+d.instagram+"\n"+d.ventas+(f.paquete.value?"\n"+f.paquete.value:""));
     var box=document.getElementById("fbox");box.innerHTML="";var o=document.createElement("div");o.className="ok";
-    var h=document.createElement("h3");h.textContent=TX.okH;var p=document.createElement("p");p.textContent=TX.okP;var a=document.createElement("a");a.className="btn";a.target="_blank";a.rel="noopener";a.href=w;a.textContent=TX.okBtn+" →";
+    var h=document.createElement("h3");h.textContent=fallo?ER.h:TX.okH;var p=document.createElement("p");p.textContent=fallo?ER.p:TX.okP;var a=document.createElement("a");a.className="btn";a.target="_blank";a.rel="noopener";a.href=w;a.textContent=TX.okBtn+" →";
     o.appendChild(h);o.appendChild(p);o.appendChild(a);box.appendChild(o);o.scrollIntoView({block:"center"})};
   if(false||/^(localhost|127\.)/.test(location.hostname)){console.log("VISTA PREVIA: no se envía",body);setTimeout(fin,500);return}
-  fetch("https://lion-ai.resonant-shroud-af6.workers.dev/lead",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}).catch(function(){}).then(fin);
+  // Se confirma que el servidor guardó la aplicación. Si falla, se reintenta una vez; si vuelve a fallar, se pide mandarla por WhatsApp.
+  var ER={"h":"No pudimos enviar tu aplicación.","p":"Algo falló de nuestro lado. Toca el botón para mandárnosla por WhatsApp, ya va escrita:"};
+  var envia=function(){return fetch("https://lion-ai.resonant-shroud-af6.workers.dev/lead",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}).then(function(r){return r.json()}).then(function(j){if(!j||!j.ok)throw 0})};
+  envia().catch(function(){return new Promise(function(ok){setTimeout(ok,1500)}).then(envia)}).then(function(){fin(false)},function(){fin(true)});
 });
 })();
 </script></body></html>
