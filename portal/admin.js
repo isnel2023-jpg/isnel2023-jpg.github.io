@@ -30,6 +30,24 @@
       <p class="muted" style="margin:0;font-size:.85rem">El sábado a las 11:55 p. m. te llega un correo con el ganador. El domingo no cuenta. Cuenta el dinero vendido (órdenes nuevas + extras − ajustes, sin canceladas).</p>
       ${hist ? `<div class="scroll"><table class="t"><thead><tr><th>Semana</th><th>Ganador</th><th colspan="${ps.length}">Vendido</th></tr></thead><tbody>${hist}</tbody></table></div>` : ""}</section>`;
   }
+  // ventas de todas las empresas: hoy, semana en curso (lun a dom) y mes, hora Miami. Solo lo ve el administrador.
+  async function paintVentas() {
+    const el = document.getElementById("aVentas"); if (!el) return;
+    let r; try { r = await api("/admin/ventas"); } catch (e) { el.innerHTML = `<section class="panel"><p class="errmsg">No se pudieron leer las ventas: ${esc(e.message)}</p></section>`; return; }
+    const fd = (k) => k.slice(8, 10) + "/" + k.slice(5, 7);
+    const MES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"][+r.month.slice(5, 7) - 1];
+    const det = (x) => `<small class="muted" style="display:block;font-family:var(--f-body)">${x.orders} órd. · ${x.roses.toLocaleString("en-US")} rosas</small>`;
+    const cell = (x) => `<td class="r"><b>${money(x.total)}</b>${det(x)}</td>`;
+    const row = (e, tot) => `<tr${tot ? ' style="background:var(--accent-soft)"' : ""}><td><b>${esc(e.name)}</b></td>${cell(e.hoy)}${cell(e.semana)}${cell(e.mes)}<td class="r">${money(e.mes.owed)}</td></tr>`;
+    el.innerHTML = `<section class="panel"><div class="panel-h"><h2>Ventas de todas las empresas</h2><span class="muted">Hora Miami · <button class="btn sm ghost" type="button" id="vRef">Actualizar</button></span></div>
+      <div class="kv"><div class="stat hl"><span class="lbl">Semana ${fd(r.weekStart)} a ${fd(r.weekEnd)}</span><b>${money(r.total.semana.total)}</b><span class="muted">${r.total.semana.orders} órdenes · ${r.total.semana.roses.toLocaleString("en-US")} rosas</span></div>
+      <div class="stat hl"><span class="lbl">Mes de ${MES}</span><b>${money(r.total.mes.total)}</b><span class="muted">${r.total.mes.orders} órdenes · ${r.total.mes.roses.toLocaleString("en-US")} rosas</span></div>
+      <div class="stat"><span class="lbl">Hoy ${fd(r.day)}</span><b>${money(r.total.hoy.total)}</b><span class="muted">${r.total.hoy.orders} órdenes · ${r.total.hoy.roses.toLocaleString("en-US")} rosas</span></div></div>
+      <div class="scroll"><table class="t"><thead><tr><th>Empresa</th><th class="r">Hoy</th><th class="r">Semana</th><th class="r">Mes</th><th class="r">Por cobrar (mes)</th></tr></thead>
+      <tbody>${r.empresas.map((e) => row(e)).join("")}${r.empresas.length > 1 ? row({ name: "Total", ...r.total }, true) : ""}</tbody></table></div>
+      <p class="muted" style="margin:0;font-size:.85rem">Vendido = órdenes nuevas + extras − ajustes, sin canceladas. La semana va de lunes a domingo. Toda empresa nueva aparece aquí sola.</p></section>`;
+    const b = document.getElementById("vRef"); if (b) b.onclick = () => { b.disabled = true; paintVentas(); };
+  }
   const post = (p, body, method) => api(p, { method: method || "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const JOB_NAMES = { start: "¿Empezó turno? (4:20 p. m.)", check17: "Check-in 5 p. m. (se revisa 5:25)", check18: "Check-in 6 p. m. (se revisa 6:25)", check19: "Check-in 7 p. m. (se revisa 7:25)", daily: "Cierre del día (8:40 p. m.)", weekly2: "Corte semanal de comisión (domingo 3 p. m. Miami)", gaby15: "Corte 15% Gaby Flowers (sábado 5 p. m. Miami)" };
   const TZS = [["America/Bogota", "Colombia", -5], ["America/New_York", "Miami", -5], ["America/Mexico_City", "México", -6], ["America/Lima", "Perú", -5], ["America/Caracas", "Venezuela", -4], ["America/Santo_Domingo", "Rep. Dominicana", -4], ["America/Chicago", "Houston", -6]];
@@ -61,6 +79,7 @@
         <div class="acts" style="flex-direction:row;flex-wrap:wrap"><button class="btn sm pri" type="button" data-openm="${esc(x.portal)}|${esc(x.id)}">Ver su portal</button><button class="btn sm" type="button" data-medit="${esc(x.id)}">Metas y ajustes</button>
         <button class="btn sm" type="button" data-mpw="${esc(x.id)}">Cambiar contraseña</button><button class="btn sm ghost" type="button" data-mact="${esc(x.id)}">${x.active ? "Desactivar" : "Activar"}</button></div></div>`; };
     body.innerHTML = `
+    <div id="aVentas">${(setTimeout(paintVentas, 0), '<section class="panel"><div class="empty">Cargando ventas…</div></section>')}</div>
     <div id="aTeam">${(setTimeout(paintTeam, 0), "")}</div>
     <div id="aComp">${(setTimeout(paintComp, 0), "")}</div>
     <section class="panel"><div class="panel-h"><h2>Empresas y colaboradores</h2><button class="btn sm pri" type="button" data-newp>+ Nueva empresa</button></div>
