@@ -59,7 +59,7 @@
       <section class="panel"><details ${G.length ? "" : "open"}><summary style="cursor:pointer"><b>Celulares de SMS</b> <span class="muted">· ${G.length ? G.map((g) => esc(g.portalName) + " " + (g.status === "online" ? "✅" : g.status === "offline" ? "⚠" : "·")).join(" · ") : "ninguno todavía"}</span></summary>
       <div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">
       ${G.map((g) => `<div class="row"><div class="main"><div class="t">${esc(g.portalName)} · ${esc(g.label || "Celular")} ${st(g)}</div>
-        <div class="s">${esc(g.phone || "sin número")} · usuario ${esc(g.user)} · webhooks ${g.webhooks.length}/7 · tope ${g.dailyCap} SMS al día${g.lastSeen ? " · último reporte " + esc(when(g.lastSeen)) : ""}</div>
+        <div class="s">${esc(g.phone || "sin número")} · usuario ${esc(g.user)} · webhooks ${g.webhooks.length}/8 · tope ${g.dailyCap} SMS al día${g.lastSeen ? " · último reporte " + esc(when(g.lastSeen)) : ""}</div>
         <div class="s mono" style="overflow-wrap:anywhere">${esc(g.hookUrl)}</div></div>
         <div class="acts" style="flex-direction:row;flex-wrap:wrap"><button class="btn sm pri" type="button" data-smsreg="${esc(g.id)}">Registrar webhooks</button><button class="btn sm" type="button" data-smstest="${esc(g.id)}">SMS de prueba</button>
         <button class="btn sm" type="button" data-smsedit="${esc(g.id)}">Editar</button><button class="btn sm" type="button" data-smslog>Ver registro</button><button class="btn sm ghost" type="button" data-smsdel="${esc(g.id)}">Eliminar webhooks</button></div></div>`).join("")}
