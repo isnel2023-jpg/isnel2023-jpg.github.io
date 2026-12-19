@@ -48,6 +48,87 @@
       <p class="muted" style="margin:0;font-size:.85rem">Vendido = órdenes nuevas + extras − ajustes, sin canceladas. La semana va de lunes a domingo. Toda empresa nueva aparece aquí sola.</p></section>`;
     const b = document.getElementById("vRef"); if (b) b.onclick = () => { b.disabled = true; paintVentas(); };
   }
+  // ---------- SMS: celulares de EE. UU. (uno por empresa) y bandeja de todas las empresas ----------
+  async function paintSms() {
+    const el = document.getElementById("aSms"); if (!el) return;
+    let G = [];
+    try { G = (await api("/sms/admin/gateways")).gateways; } catch (e) { el.innerHTML = `<section class="panel"><p class="errmsg">SMS: ${esc(e.message)}</p></section>`; return; }
+    const st = (g) => g.status === "online" ? '<span class="pill on">en línea</span>' : g.status === "offline" ? '<span class="pill bad">sin reportarse</span>' : '<span class="pill">sin conectar todavía</span>';
+    const workers = W.filter((w) => w.role === "worker");
+    el.innerHTML = `${G.length ? `<section class="panel"><div class="panel-h"><h2>📱 Todos los SMS</h2><span class="muted">Hora Colombia y Miami</span></div><div id="aSmsBox"></div></section>` : ""}
+      <section class="panel"><details ${G.length ? "" : "open"}><summary style="cursor:pointer"><b>Celulares de SMS</b> <span class="muted">· ${G.length ? G.map((g) => esc(g.portalName) + " " + (g.status === "online" ? "✅" : g.status === "offline" ? "⚠" : "·")).join(" · ") : "ninguno todavía"}</span></summary>
+      <div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">
+      ${G.map((g) => `<div class="row"><div class="main"><div class="t">${esc(g.portalName)} · ${esc(g.label || "Celular")} ${st(g)}</div>
+        <div class="s">${esc(g.phone || "sin número")} · usuario ${esc(g.user)} · webhooks ${g.webhooks.length}/6 · tope ${g.dailyCap} SMS al día${g.lastSeen ? " · último reporte " + esc(when(g.lastSeen)) : ""}</div>
+        <div class="s mono" style="overflow-wrap:anywhere">${esc(g.hookUrl)}</div></div>
+        <div class="acts" style="flex-direction:row;flex-wrap:wrap"><button class="btn sm pri" type="button" data-smsreg="${esc(g.id)}">Registrar webhooks</button><button class="btn sm" type="button" data-smstest="${esc(g.id)}">SMS de prueba</button>
+        <button class="btn sm" type="button" data-smsedit="${esc(g.id)}">Editar</button><button class="btn sm" type="button" data-smslog>Ver registro</button><button class="btn sm ghost" type="button" data-smsdel="${esc(g.id)}">Eliminar webhooks</button></div></div>`).join("")}
+      <div id="smsOut" role="status"></div>
+      <div id="smsForm"></div>
+      <button class="btn sm" type="button" data-smsnew>+ Agregar celular</button>
+      <p class="muted" style="margin:0;font-size:.85rem">Cada empresa tiene un celular Android con la app SMS Gateway. Pega aquí el usuario y la contraseña que salen en Home y la Signing Key de Settings → Webhooks, y después toca "Registrar webhooks". Las claves se guardan cifradas.</p>
+      </div></details></section>`;
+    const out = (h) => { const o = document.getElementById("smsOut"); if (o) o.innerHTML = h; };
+    const form = (g) => {
+      const box = document.getElementById("smsForm");
+      const q = (g && g.quick) || [];
+      box.innerHTML = `<form class="f panel" id="smsF" style="background:var(--sunk)">
+        <label>Empresa<select name="portal" required>${workers.map((w) => `<option value="${esc(w.id)}"${g && g.portal === w.id ? " selected" : ""}>${esc(w.name)}</option>`).join("")}</select></label>
+        <label>Nombre del celular<input name="label" value="${esc(g ? g.label : "")}" placeholder="Celular Gaby Flowers"></label>
+        <label>Número del celular (EE. UU.)<input name="phone" value="${esc(g ? g.phone : "")}" placeholder="+1 305 555 1234" inputmode="tel"></label>
+        <label>Usuario (pestaña Home de la app)<input name="user" autocomplete="off" placeholder="${g ? "déjalo vacío para no cambiarlo" : ""}"></label>
+        <label>Contraseña (pestaña Home)<input name="pass" type="password" autocomplete="new-password" placeholder="${g ? "déjalo vacío para no cambiarlo" : ""}"></label>
+        <label>Signing Key (Settings → Webhooks)<input name="key" type="password" autocomplete="off" placeholder="${g ? "déjalo vacío para no cambiarlo" : ""}"></label>
+        <label>Enlace de WhatsApp de la empresa<input name="whatsapp" value="${esc(g ? g.whatsapp : "")}" placeholder="https://wa.me/1305..."></label>
+        <label>Tope de SMS al día<input name="dailyCap" type="number" min="1" max="1000" value="${g ? g.dailyCap : 300}"></label>
+        <label>Respuestas rápidas (una por línea; {negocio} y {link_whatsapp} se llenan solos)<textarea name="quick" rows="4">${esc(q.join("\n"))}</textarea></label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" type="submit">Guardar</button><button class="btn ghost" type="button" id="smsFX">Cancelar</button></div></form>`;
+      document.getElementById("smsFX").onclick = () => (box.innerHTML = "");
+      document.getElementById("smsF").onsubmit = async (ev) => {
+        ev.preventDefault();
+        const f = new FormData(ev.target), b = Object.fromEntries(f.entries());
+        b.quick = String(b.quick || "").split("\n").map((x) => x.trim()).filter(Boolean);
+        if (g) b.id = g.id;
+        for (const k of ["user", "pass", "key"]) if (!b[k]) delete b[k];
+        try { await post("/sms/admin/gateways", b); flash("Celular guardado."); paintSms(); } catch (e) { flash(e.message, true); }
+      };
+    };
+    el.onclick = async (ev) => {
+      const t = ev.target.closest("button"); if (!t) return;
+      const d = t.dataset;
+      if ("smsnew" in d) return form(null);
+      if (d.smsedit) return form(G.find((g) => g.id === d.smsedit));
+      if (d.smsreg || d.smsdel) {
+        t.disabled = true; out('<div class="empty">Hablando con SMSGate…</div>');
+        try {
+          const r = await post("/sms/admin/webhooks", { g: d.smsreg || d.smsdel, action: d.smsreg ? "register" : "delete" });
+          out(d.smsreg ? `<p class="${r.errors.length ? "errmsg" : "okmsg"}">Registrados: ${esc(r.created.join(", ") || "ninguno nuevo")} · ya estaban: ${esc(r.already.join(", ") || "ninguno")}${r.errors.length ? " · fallaron: " + esc(r.errors.join(", ")) : ""}</p>` : `<p class="okmsg">Webhooks eliminados: ${r.deleted.length}</p>`);
+        } catch (e) { out(`<p class="errmsg">${esc(e.message)}</p>`); }
+        t.disabled = false; return;
+      }
+      if (d.smstest) {
+        const box = document.getElementById("smsForm");
+        box.innerHTML = `<form class="f panel" id="smsT" style="background:var(--sunk)"><label>Número que recibe la prueba<input name="phone" inputmode="tel" placeholder="+1 305 555 1234" required></label>
+          <label>Texto<input name="text" value="Prueba del portal Lion ✅"></label><div style="display:flex;gap:8px"><button class="btn pri" type="submit">Enviar prueba</button><button class="btn ghost" type="button" id="smsTX">Cancelar</button></div></form>`;
+        document.getElementById("smsTX").onclick = () => (box.innerHTML = "");
+        document.getElementById("smsT").onsubmit = async (ev) => {
+          ev.preventDefault();
+          const b = Object.fromEntries(new FormData(ev.target).entries());
+          try { const r = await post("/sms/admin/prueba", { g: d.smstest, phone: b.phone, text: b.text }); out(r.status === "failed" ? `<p class="errmsg">No se envió: ${esc(r.error)}</p>` : `<p class="okmsg">Enviado al celular (${esc(r.status)}). Revisa que llegue; el estado se actualiza en Todos los SMS.</p>`); box.innerHTML = ""; }
+          catch (e) { out(`<p class="errmsg">${esc(e.message)}</p>`); }
+        };
+        return;
+      }
+      if ("smslog" in d) {
+        try {
+          const r = await api("/sms/admin/log");
+          out(r.log.length ? `<div class="scroll"><table class="t"><thead><tr><th>Cuándo</th><th>Evento</th><th>Resultado</th></tr></thead><tbody>${r.log.map((x) => `<tr><td>${esc(when(x.t))}</td><td>${esc(x.event)}</td><td>${esc(x.result)}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">Todavía no ha llegado nada de los celulares.</p>');
+        } catch (e) { out(`<p class="errmsg">${esc(e.message)}</p>`); }
+      }
+    };
+    const box = document.getElementById("aSmsBox");
+    if (box && window.LionSMS) { box.innerHTML = LionSMS.view(); LionSMS.mount(document.getElementById("smsRoot"), { admin: true }); }
+  }
   const post = (p, body, method) => api(p, { method: method || "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const JOB_NAMES = { start: "¿Empezó turno? (4:20 p. m.)", check17: "Check-in 5 p. m. (se revisa 5:25)", check18: "Check-in 6 p. m. (se revisa 6:25)", check19: "Check-in 7 p. m. (se revisa 7:25)", daily: "Cierre del día (8:40 p. m.)", weekly2: "Corte semanal de comisión (domingo 3 p. m. Miami)", gaby15: "Corte 15% Gaby Flowers (sábado 5 p. m. Miami)" };
   const TZS = [["America/Bogota", "Colombia", -5], ["America/New_York", "Miami", -5], ["America/Mexico_City", "México", -6], ["America/Lima", "Perú", -5], ["America/Caracas", "Venezuela", -4], ["America/Santo_Domingo", "Rep. Dominicana", -4], ["America/Chicago", "Houston", -6]];
@@ -80,6 +161,7 @@
         <button class="btn sm" type="button" data-mpw="${esc(x.id)}">Cambiar contraseña</button><button class="btn sm ghost" type="button" data-mact="${esc(x.id)}">${x.active ? "Desactivar" : "Activar"}</button></div></div>`; };
     body.innerHTML = `
     <div id="aVentas">${(setTimeout(paintVentas, 0), '<section class="panel"><div class="empty">Cargando ventas…</div></section>')}</div>
+    <div id="aSms">${(setTimeout(paintSms, 0), "")}</div>
     <div id="aTeam">${(setTimeout(paintTeam, 0), "")}</div>
     <div id="aComp">${(setTimeout(paintComp, 0), "")}</div>
     <section class="panel"><div class="panel-h"><h2>Empresas y colaboradores</h2><button class="btn sm pri" type="button" data-newp>+ Nueva empresa</button></div>

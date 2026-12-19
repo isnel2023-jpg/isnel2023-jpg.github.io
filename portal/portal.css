@@ -220,3 +220,49 @@ iframe.pdfprev{width:100%;height:70vh;border:1px solid var(--line);border-radius
   color-scheme:light}
 h1,h2{font-weight:600;letter-spacing:0}
 .top,.admin-top{background:rgba(255,255,255,.97)}
+
+/* ---------- bandeja de SMS (pestaña SMS y panel admin) ---------- */
+.sms{display:flex;flex-direction:column;gap:10px}
+.sms-warn{background:var(--warn-soft);color:var(--warn);border-radius:10px;padding:10px 12px;font-weight:600;font-size:.9rem}
+.sms-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.sms-bar .seg{display:flex;gap:4px}
+.sms-bar input[type=search],.sms-bar select,.sms-acts select{border:1px solid var(--line);border-radius:10px;padding:7px 10px;background:var(--surface);min-width:0}
+.sms-bar input[type=search]{flex:1;min-width:140px}
+.sms-body{display:grid;grid-template-columns:minmax(220px,320px) minmax(0,1fr);gap:12px;align-items:start}
+.sms-list{display:flex;flex-direction:column;gap:6px;max-height:72vh;overflow:auto}
+.sms-item{display:flex;flex-direction:column;gap:3px;text-align:left;border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:10px 12px;cursor:pointer;color:inherit}
+.sms-item.on{border-color:var(--accent);background:var(--accent-soft)}
+.sms-item-h{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.sms-item-h b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sms-item-p{color:var(--muted);font-size:.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sms-item-f{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.sms-badge{background:var(--accent);color:var(--accent-ink);border-radius:999px;font-size:.75rem;font-weight:700;padding:1px 8px;margin-left:auto}
+.sms-chat{border:1px solid var(--line);background:var(--surface);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:10px;min-height:360px}
+.sms-chat-empty{display:grid;place-items:center;min-height:300px}
+.sms-chat-h{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding-bottom:10px}
+.sms-who{display:flex;flex-direction:column;flex:1;min-width:0}
+.sms-who .muted{font-size:.82rem}
+.sms-acts{display:flex;gap:6px;flex-wrap:wrap}
+.sms-back{display:none}
+.sms-msgs{display:flex;flex-direction:column;gap:8px;max-height:52vh;overflow:auto;padding:4px 2px;background:var(--bg);border-radius:10px}
+.sms-b{max-width:min(78%,520px);padding:8px 12px;border-radius:14px;display:flex;flex-direction:column;gap:3px}
+.sms-b.in{align-self:flex-start;background:var(--surface);border:1px solid var(--line);border-bottom-left-radius:4px}
+.sms-b.out{align-self:flex-end;background:var(--accent-soft);border-bottom-right-radius:4px}
+.sms-b.bad{background:var(--bad-soft)}
+.sms-t{white-space:pre-wrap;overflow-wrap:anywhere}
+.sms-m{font-size:.72rem;color:var(--muted)}
+.sms-notes summary{cursor:pointer;font-weight:600;color:var(--muted);font-size:.9rem}
+.sms-notes textarea,.sms-send textarea{width:100%;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--surface);resize:vertical;margin:6px 0}
+.sms-quick{display:flex;gap:6px;flex-wrap:wrap}
+.sms-send-r{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:.8rem}
+@media (max-width:720px){
+  .sms-body{grid-template-columns:minmax(0,1fr)}
+  .sms .sms-chat{display:none}
+  .sms.chat-open .sms-chat{display:flex}
+  .sms.chat-open .sms-list{display:none}
+  .sms-back{display:inline-flex}
+  .sms-who{flex:1 1 calc(100% - 60px)}
+  .sms-acts{width:100%}
+  .sms-acts select{flex:1}
+  .sms-msgs{max-height:58vh}
+}

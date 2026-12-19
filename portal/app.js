@@ -5,7 +5,7 @@ const OFF = -CFG.tzOffsetHours*3600e3; // zona horaria del colaborador
 const COMMISSION = CFG.commission, COMMISSION_BRANDS = CFG.commissionBrands, BASE_PAY = CFG.basePay;
 const SALES_GOALS = CFG.salesGoals; // meta base / meta alta
 const BRANDS_SELL = CFG.brands;
-const SOURCES = ["WhatsApp","Instagram","Messenger","Facebook","Llamada","Referido","Base antigua"];
+const SOURCES = ["WhatsApp","Instagram","Messenger","Facebook","Llamada","Referido","Base antigua","SMS"];
 const CHECK_HOURS = CFG.checkHours;
 const STAGES = {
   nuevo:{n:"Nuevo",c:"acc"}, sin_respuesta:{n:"No contesta",c:""}, contactado:{n:"Contactado",c:""},
@@ -413,7 +413,7 @@ function openCheckin(slot){
 }
 
 // ---------- tabs ----------
-const TABS=[["hoy","Hoy"],["leads","Leads"],["ordenes","Órdenes"],...(CFG.orderCreator?[["crear","Crear orden"]]:[]),["reporte","Reporte"],["resumen","Resumen"],["historial","Historial"],["guia","Guía"]];
+const TABS=[["hoy","Hoy"],["leads","Leads"],["ordenes","Órdenes"],...(CFG.orderCreator?[["crear","Crear orden"]]:[]),...(CFG.smsEnabled&&window.LionSMS?[["sms","SMS"]]:[]),["reporte","Reporte"],["resumen","Resumen"],["historial","Historial"],["guia","Guía"]];
 function paintTabs(){
   const k=today();
   const badges={hoy:fuQueue().length,ordenes:confirmQueue().length,tareas:tasksDue().length,reporte:(dow(k)===0&&!weeklySentFor(weekStart(k)))?1:0,historial:Object.keys(H.alerts).length};
@@ -428,7 +428,7 @@ function render(){
   paintTabs();paintClock();
   sortables.forEach(s=>{try{s.destroy()}catch(e){}});sortables=[];
   const banner=S.offline?`<div class="banner">No se pudo conectar con la base de datos todavía. Lo que ves puede estar desactualizado.</div>`:"";
-  const fn={hoy:vHoy,leads:vLeads,ordenes:vOrdenes,crear:vCrear,tareas:vTareas,reporte:vReporte,resumen:vResumen,historial:vHistorial,guia:vGuia}[S.tab]||vHoy;
+  const fn={hoy:vHoy,leads:vLeads,ordenes:vOrdenes,crear:vCrear,sms:vSms,tareas:vTareas,reporte:vReporte,resumen:vResumen,historial:vHistorial,guia:vGuia}[S.tab]||vHoy;
   view.innerHTML=banner+topNotices()+fn();
   bind();P.hydrateBlobs(view);
   if(S.openLead)openLead(S.openLead,true);
@@ -2212,9 +2212,13 @@ function otrosStats(m){
   return otrosPay(m).map(o=>`<div class="stat hl"><span class="lbl">${PCT} ganado en ${esc(o.portal)}</span><b>${money(o.comm)}</b><span class="muted">${o.closed} orden${o.closed===1?"":"es"} pagada${o.closed===1?"":"s"} completa${o.closed===1?"":"s"} (${money(o.base)})${o.pendComm?` · ${money(o.pendComm)} por cobrar`:""}</span></div>`).join("");
 }
 
+function vSms(){return window.LionSMS?LionSMS.view():""}
+if(CFG.smsEnabled&&window.LionSMS)LionSMS.watch();
+
 // ---------- binding ----------
 async function copy(text){try{await navigator.clipboard.writeText(text);toast("Copiado");return true}catch(e){toast("Selecciona el texto y cópialo a mano");return false}}
 function bind(){
+  if(S.tab==="sms"&&window.LionSMS)LionSMS.mount(document.getElementById("smsRoot"),{portalName:CFG.companyName||""});
   bindAporte();
   if(S.tab==="crear")bindCrear();
   view.querySelectorAll("[data-lead]").forEach(e=>{if(e.tagName==="FORM")return;e.onclick=(ev)=>{if(ev.target.closest("input,button"))return;openLead(e.dataset.lead)};e.onkeydown=(ev)=>{if(ev.key==="Enter")openLead(e.dataset.lead)}});
@@ -2298,7 +2302,7 @@ render();
     if(S.importing||S.dragging)return;
     const a=document.activeElement;
     if(a&&(view.contains(a)||layer.contains(a))&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)){paintTabs();return}
-    if(layer.querySelector("#dofForm")||(S.tab==="ordenes"&&S.draft)||(S.tab==="crear"&&S.co&&(S.co.txt||S.co.d||S.co.rec))||(S.tab==="crear"&&S.ab&&(S.ab.txt||S.ab.d||S.ab.rec||S.ab.done))){paintTabs();return}
+    if(layer.querySelector("#dofForm")||(S.tab==="ordenes"&&S.draft)||(S.tab==="crear"&&S.co&&(S.co.txt||S.co.d||S.co.rec))||(S.tab==="crear"&&S.ab&&(S.ab.txt||S.ab.d||S.ab.rec||S.ab.done))||S.tab==="sms"){paintTabs();return}
     render();checkinTick();
   };
   for(const c of cols){
