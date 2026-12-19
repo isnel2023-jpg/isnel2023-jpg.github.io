@@ -1141,9 +1141,10 @@ function vResumen(){
       <div class="stat"><span class="lbl">Por cobrar (${esc(COMMISSION_BRANDS.join(", "))})</span><b>${money(commPend/COMMISSION)}</b><span class="muted">total de ${pend.length} órdenes sin pagar completo (ya abonaron ${money(commPend/COMMISSION-pend.reduce((x,s)=>x+(s.total-s.paid),0))})</span></div>
       <div class="stat hl"><span class="lbl">${PCT} ganado</span><b>${money(comm)}</b></div>${movedOut.length?`<div class="stat"><span class="lbl">Pasa a ${fmtMonth(addDays(m+"-28",7).slice(0,7))}</span><b>${money(movedComm)}</b><span class="muted">${movedOut.length} venta${movedOut.length===1?"":"s"} pagada${movedOut.length===1?"":"s"} después del cierre (${movedOut.map(s=>esc(ordNo(s))).join(", ")}): cuentan en ventas de este mes, su comisión se paga el mes siguiente</span></div>`:""}
       <div class="stat"><span class="lbl">${PCT} por cobrar</span><b>${money(commPend)}</b><span class="muted">cuando paguen completo</span></div>`:""}
+      ${otrosStats(m)}
       <div class="stat"><span class="lbl">Sueldo base</span><b>${money(basePayFor(m))}</b></div>
       ${BONUS?`<div class="stat${st.total>=BONUS.goal?" hl":""}"><span class="lbl">Bono por llegar a ${money(BONUS.goal)}</span><b>${money(bonusOf(st.total))}</b><span class="muted">${st.total>=BONUS.goal?"¡Meta lograda!":"Te faltan "+money(BONUS.goal-st.total)+" para ganar "+money(BONUS.amount)}</span></div>`:""}
-      <div class="stat hl"><span class="lbl">Total a pagar</span><b>${money(basePayFor(m)+comm+bonusOf(st.total))}</b><span class="muted">sueldo base${COMMISSION?" + "+PCT+" ganado":""}${BONUS?" + bono si llegas a la meta":""}</span></div>
+      <div class="stat hl"><span class="lbl">Total a pagar</span><b>${money(basePayFor(m)+comm+otrosComm(m)+bonusOf(st.total))}</b><span class="muted">sueldo base${COMMISSION?" + "+PCT+" ganado"+(otrosPay(m).length?" (todos tus portales)":""):""}${BONUS?" + bono si llegas a la meta":""}</span></div>
     </div>
   </section>
   ${PROPOSAL&&S.month===today().slice(0,7)?proposalPanel():""}
@@ -2199,6 +2200,16 @@ function bindAporte(){
     try{await P.mcp.callTool("Gmail","send_message",{to:[ADMIN_EMAIL],subject:`📋 Aporte para la reunión del lunes ${fmtDay(r)} · ${NAME}`,body:`Aporte de ${NAME} (${PT}) para la reunión del lunes ${fmtDay(r)}:\n\n${txt.trim()}`})}
     catch(e){b.disabled=false;b.textContent="Enviar aporte a Isnel";toast("No se pudo enviar. Revisa tu internet.");return}
     const d={...dayDoc(today())};d.aporte={reunion:r,text:txt.trim(),sentAt:Date.now()};S.apDraft="";await saveDay(d);toast("Aporte enviado a Isnel")});
+}
+// Comisión en los otros portales de la persona (ej. ABBA Roses): se muestra en "Pago de …" y se suma al total
+function otrosPay(m){
+  if(!COMMISSION)return [];
+  if(S.payM!==m){S.payM=m;S.pay=null;P.call("/mi-pago?mes="+m,{raw:true}).then(r=>{if(S.payM!==m)return;S.pay=r;const a=document.activeElement;if(S.tab==="resumen"&&!(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName))&&!layer.innerHTML)render()}).catch(()=>{})}
+  return ((S.pay&&S.pay.otros)||[]).filter(o=>o.comm||o.pendComm||o.closed);
+}
+const otrosComm=(m)=>otrosPay(m).reduce((a,o)=>a+(+o.comm||0),0);
+function otrosStats(m){
+  return otrosPay(m).map(o=>`<div class="stat hl"><span class="lbl">${PCT} ganado en ${esc(o.portal)}</span><b>${money(o.comm)}</b><span class="muted">${o.closed} orden${o.closed===1?"":"es"} pagada${o.closed===1?"":"s"} completa${o.closed===1?"":"s"} (${money(o.base)})${o.pendComm?` · ${money(o.pendComm)} por cobrar`:""}</span></div>`).join("");
 }
 
 // ---------- binding ----------
