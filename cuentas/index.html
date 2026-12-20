@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="app.css?v=1">
+<link rel="stylesheet" href="app.css?v=2">
 </head>
 <body>
 <div class="aurora" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
@@ -184,10 +184,16 @@
           <p class="muted">Te avisa cada gasto y te pregunta los que no conoce.</p>
           <div id="tgBody"></div>
         </div>
-        <div class="card step" id="stPlaid">
+        <div class="card step" id="stEmail">
           <div class="step-n">2</div>
-          <h3>Banco (Plaid)</h3>
-          <p class="muted">Gratis con el plan Trial de Plaid. Lee los movimientos; no puede mover plata.</p>
+          <h3>Banco por correo (gratis)</h3>
+          <p class="muted">Lee las alertas de Chase que te llegan a Gmail. Sin Plaid, sin pagar nada.</p>
+          <div id="emailBody"></div>
+        </div>
+        <div class="card step" id="stPlaid">
+          <div class="step-n">★</div>
+          <h3>Banco (Plaid, opcional)</h3>
+          <p class="muted">Opcional: solo si Plaid te aprueba el plan Trial gratis. Lee el banco directo; no puede mover plata.</p>
           <div id="plaidBody"></div>
         </div>
         <div class="card step">
@@ -236,6 +242,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="config.js?v=1"></script>
-<script src="app.js?v=1"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>

@@ -156,6 +156,7 @@ function publicSettings(s) {
     rules: s.rules,
     clients: s.clients,
     bankFrom: s.bankFrom || "2026-12-14",
+    emailFeed: { ready: !!s.ingestKey, masks: s.accountMasks || [], last: s.lastEmail || null },
     email: s.email || "",
     emailReady: !!s.resendKey,
     telegram: s.telegram ? { bot: s.telegram.bot || "", linked: !!s.telegram.chat_id, user: s.telegram.user || "", link: s.telegram.chat_id ? "" : `https://t.me/${s.telegram.bot}?start=${s.telegram.code}` } : null,
@@ -283,6 +284,75 @@ async function syncAll(env, opts = {}) {
   return { added, modified, removed, notified: fresh.length };
 }
 
+// ---------------------------------------------------------------- correos de alerta del banco (gratis, sin Plaid)
+// Un Google Apps Script en el Gmail del dueño manda aquí los correos de alertas de Chase.
+const MESES_ES = { ene: 1, feb: 2, mar: 3, abr: 4, may: 5, jun: 6, jul: 7, ago: 8, sep: 9, set: 9, oct: 10, nov: 11, dic: 12,
+  jan: 1, apr: 4, aug: 8, dec: 12 };
+function parseFecha(str) {
+  const m = String(str || "").toLowerCase().match(/([a-zé]{3})[a-zé]*\.?\s+(\d{1,2}),?\s+(\d{4})/);
+  if (!m || !MESES_ES[m[1]]) return null;
+  return `${m[3]}-${String(MESES_ES[m[1]]).padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+}
+function parseAlert(it) {
+  const subject = String(it.subject || "");
+  const raw = String(it.text || "");
+  if (/estado de cuenta|statement|seguridad|security|contraseña|password|dispositivo|device|notificación nueva/i.test(subject)) return null;
+  // tabla "| Clave | *Valor* |"
+  const kv = {};
+  for (const m of raw.matchAll(/\|\s*([^|*\n]{2,40}?)\s*\|\s*\*?([^|*\n]+?)\*?\s*\|/g)) kv[m[1].trim().toLowerCase()] = m[2].trim();
+  const pick = (...keys) => { for (const k of Object.keys(kv)) if (keys.some((x) => k.startsWith(x))) return kv[k]; return null; };
+  const text = raw.replace(/[|*#]/g, " ").replace(/\s+/g, " ").trim();
+  const amtStr = pick("cantidad", "amount", "monto", "importe") || (subject.match(/\$\s?[\d,]+\.\d{2}/) || text.match(/\$\s?[\d,]+\.\d{2}/) || [""])[0];
+  const amount = Number(String(amtStr).replace(/[^\d.]/g, ""));
+  if (!amount) return null;
+  const head = subject + " " + text.slice(0, 400);
+  const isIn = /recibiste|te envió|te envio|sent you|you received|depósito|deposito|deposit|reembolso|refund|abono|credited|crédito a tu cuenta/i.test(head);
+  let name =
+    (text.match(/([A-ZÁÉÍÓÚÑ0-9][\w .,&'-]{1,60}?) te envi[oó] dinero/i) || [])[1] ||
+    (text.match(/(?:enviaste|le enviaste)(?: dinero)? a ([\w .,&'-]{2,60}?)(?: Estos| Cantidad|$)/i) || [])[1] ||
+    (text.match(/you sent \$?[\d,.]+ to ([\w .,&'-]{2,60}?)(?: Here| Amount|$)/i) || [])[1] ||
+    pick("comerciante", "merchant", "destinatario", "recipient", "para", "beneficiario", "de ", "from", "descripción", "description") ||
+    (subject.match(/\b(?:con|with|en|at|to|a)\s+([^$]{2,60}?)\s*$/i) || [])[1] ||
+    subject;
+  name = String(name).replace(/\s+/g, " ").trim().slice(0, 80);
+  const mask = ((raw.match(/(?:termina en|ending in)\s*\(?(?:…|\.\.\.)?\s*(\d{4})/i) || raw.match(/\((?:…|\.\.\.)(\d{4})\)/) || [])[1]) || null;
+  const ref = pick("número de transacción", "numero de transaccion", "transaction number", "confirmation", "confirmación");
+  const date = parseFecha(pick("se envió en", "fecha", "date", "enviado", "sent on")) || today(new Date(it.date || Date.now()));
+  return {
+    id: "e_" + String(ref || it.id).replace(/[^\w-]/g, "").slice(0, 40),
+    date, amount: r2(isIn ? amount : -amount), name, merchant: name, mask,
+    note: undefined, source: "correo", pending: false,
+  };
+}
+
+async function ingestEmails(env, items) {
+  const s = await settings(env);
+  const txs = await getJ(env, "tx", []);
+  const ids = new Set(txs.map((t) => t.id));
+  const masks = (s.accountMasks || []).filter(Boolean);
+  const fresh = [];
+  let skipped = 0;
+  for (const it of items.slice(0, 100)) {
+    const t = parseAlert(it);
+    if (!t) { skipped++; continue; }
+    if (ids.has(t.id) || ids.has("e_" + String(it.id).replace(/[^\w-]/g, ""))) { skipped++; continue; }
+    if (t.mask && masks.length && !masks.includes(t.mask)) { skipped++; continue; } // otra cuenta
+    if (t.date < (s.bankFrom || "2026-12-14")) { skipped++; continue; }
+    autoTag(t, s);
+    txs.unshift(t);
+    ids.add(t.id);
+    fresh.push(t);
+  }
+  if (fresh.length && s.telegram && s.telegram.chat_id) {
+    for (const t of fresh) { try { await tgAnnounce(env, s, t, null); } catch (e) {} }
+  }
+  txs.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  await putJ(env, "tx", txs);
+  s.lastEmail = new Date().toISOString();
+  await putJ(env, "settings", s);
+  return { added: fresh.length, skipped };
+}
+
 // ---------------------------------------------------------------- Telegram
 // Bot gratis: avisa cada movimiento, pregunta los desconocidos con botones y aprende.
 async function tg(s, method, body) {
@@ -310,6 +380,7 @@ function tagKeyboard(s, t) {
     rows.push(tags.slice(i, i + 3).map((x) => ({ text: `${em(x.id)} ${x.id}`, callback_data: `t|${s.tags.indexOf(x)}|${t.id}`.slice(0, 64) })));
   }
   if (t.amount >= 0) rows.unshift(s.clients.map((c, i) => ({ text: `💰 ${c}`, callback_data: `c|${i}|${t.id}`.slice(0, 64) })));
+  rows.push([{ text: "🚫 No es de Lion (ignorar)", callback_data: `x|0|${t.id}`.slice(0, 64) }]);
   return { inline_keyboard: rows };
 }
 
@@ -420,6 +491,14 @@ async function tgWebhook(req, env, u) {
       await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Aprendido" });
       return new Response("ok");
     }
+    if (kind === "x") {
+      const i = txs.indexOf(t);
+      if (i >= 0) txs.splice(i, 1);
+      await putJ(env, "tx", txs);
+      await tg(s, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, parse_mode: "HTML", text: `🚫 Ignorado: ${esc(who(t))} ${money(Math.abs(t.amount))} (no es de Lion)` });
+      await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Ignorado" });
+      return new Response("ok");
+    }
     if (kind === "n") {
       await tg(s, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } });
       await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Ok, solo esta vez" });
@@ -511,7 +590,7 @@ async function tgWebhook(req, env, u) {
     return new Response("ok");
   }
   if (cmd === "/pendientes") {
-    const pend = txs.filter((t) => t.asked || (!t.manualTag && t.auto !== "regla" && t.source === "plaid")).slice(0, 8);
+    const pend = txs.filter((t) => t.asked || (!t.manualTag && t.auto !== "regla" && t.source !== "manual")).slice(0, 8);
     if (!pend.length) { await say("✅ No hay nada pendiente. Todo está etiquetado."); return new Response("ok"); }
     await say(`❓ Tengo <b>${pend.length}</b> sin explicar. Te los mando:`);
     for (const t of pend) {
@@ -734,6 +813,12 @@ async function handle(req, env) {
     return json(req, { ok: true });
   }
 
+  if (p.startsWith("/ingest/") && req.method === "POST") {
+    const s = await settings(env);
+    if (!s.ingestKey || p !== "/ingest/" + s.ingestKey) return new Response("no", { status: 403 });
+    return json(req, await ingestEmails(env, Array.isArray(body.items) ? body.items : []));
+  }
+
   if (p === "/setup" && req.method === "POST") {
     if (await getJ(env, "auth", null)) return fail(req, 409, "exists", "Ya hay una contraseña");
     if (!body.password || body.password.length < 8) return fail(req, 400, "weak", "La contraseña necesita al menos 8 caracteres");
@@ -818,6 +903,14 @@ async function handle(req, env) {
       s.telegram = { token, bot: me.username, secret, code: b64url(rnd(9)) };
       await putJ(env, "settings", s);
       return json(req, { settings: publicSettings(s) });
+    }
+
+    if (p === "/email" && req.method === "POST") {
+      const s = await settings(env);
+      if (!s.ingestKey || body.rotate) s.ingestKey = b64url(rnd(18));
+      if (Array.isArray(body.masks)) s.accountMasks = body.masks.map((m) => String(m).replace(/\D/g, "").slice(-4)).filter((m) => m.length === 4);
+      await putJ(env, "settings", s);
+      return json(req, { settings: publicSettings(s), ingestUrl: url.origin + "/ingest/" + s.ingestKey });
     }
 
     if (p === "/password" && req.method === "POST") {
