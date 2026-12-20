@@ -1,0 +1,15 @@
+name = "lion-cuentas"
+main = "worker.js"
+compatibility_date = "2025-10-01"
+workers_dev = true
+account_id = "64264e15914babe6b0c7036892312dc7"
+
+# Crear la base con:  npx wrangler kv namespace create DB
+# y pegar aquí el id que devuelve.
+[[kv_namespaces]]
+binding = "DB"
+id = "9fbebb500e51433ab235676cb489dd99"
+
+[triggers]
+# Cada hora revisa el banco. Domingo 23:00 UTC = reporte semanal; día 1 a las 12:00 UTC = cierre del mes.
+crons = ["0 * * * *"]
