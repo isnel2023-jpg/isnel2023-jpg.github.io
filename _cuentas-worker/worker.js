@@ -1,0 +1,970 @@
+// Lion Cuentas: contabilidad automática de Lion Systems.
+// Un Worker de Cloudflare que guarda los movimientos en KV, se conecta al banco con Plaid,
+// etiqueta cada gasto solo y arma reportes cada domingo y cada fin de mes.
+//
+// KV (binding DB):
+//   auth      {salt, hash, key}            contraseña del dueño y llave para firmar sesiones
+//   settings  {plaid:{client_id,secret,env}, email, tags[], rules[], clients[]}
+//   plaid     {items:[{item_id, access_token, cursor, institution, accounts[]}], lastSync}
+//   tx        [movimientos]
+//   reports   [reportes, el más nuevo primero]
+//
+// Movimiento: {id, date:"YYYY-MM-DD", amount (+ entra / − sale), name, merchant, tag, client,
+//              orders, sales, note, source:"plaid"|"manual", pending, account, pfc, logo}
+
+const TZ = "America/New_York"; // Miami
+const VERSION = 1;
+
+const DEFAULT_TAGS = [
+  { id: "Ingresos", color: "#34E3A0", kind: "in" },
+  { id: "Salarios", color: "#FF6B8B" },
+  { id: "Bonos", color: "#FF9F68" },
+  { id: "Herramientas", color: "#8B7CFF" },
+  { id: "Publicidad", color: "#FF5CDB" },
+  { id: "Carro", color: "#FFC857" },
+  { id: "Cuotas", color: "#4CC9F0" },
+  { id: "Equipos", color: "#5B8CFF" },
+  { id: "Comida", color: "#F9844A" },
+  { id: "Compras", color: "#C77DFF" },
+  { id: "Servicios", color: "#2EC4B6" },
+  { id: "Impuestos y banco", color: "#A3A3A3" },
+  { id: "Otros", color: "#7D8597" },
+  { id: "Transferencia", color: "#4A4E69", kind: "skip" },
+];
+
+// Reglas: si el texto del movimiento contiene `match`, se le pone la etiqueta (y cliente).
+const DEFAULT_RULES = [
+  { match: "gaby", tag: "Ingresos", client: "Gaby Flowers", dir: "in" },
+  { match: "ruiz", tag: "Ingresos", client: "Ruiz Creations", dir: "in" },
+  { match: "higgsfield", tag: "Herramientas" },
+  { match: "anthropic", tag: "Herramientas" },
+  { match: "claude", tag: "Herramientas" },
+  { match: "openai", tag: "Herramientas" },
+  { match: "grok", tag: "Herramientas" },
+  { match: "x corp", tag: "Herramientas" },
+  { match: "digitalocean", tag: "Herramientas" },
+  { match: "github", tag: "Herramientas" },
+  { match: "cloudflare", tag: "Herramientas" },
+  { match: "twilio", tag: "Herramientas" },
+  { match: "facebk", tag: "Publicidad" },
+  { match: "meta ads", tag: "Publicidad" },
+  { match: "best buy", amount: 180, tag: "Cuotas", dir: "out" },
+  { amount: 880, tag: "Carro", dir: "out", label: "Cuota del carro ($880)" },
+  { match: "santi", tag: "Salarios", dir: "out" },
+  { match: "jacke", tag: "Salarios", dir: "out" },
+  { match: "jackeline", tag: "Salarios", dir: "out" },
+];
+
+// Categorías de Plaid -> etiqueta de Lion (cuando ninguna regla aplica)
+const PFC = {
+  INCOME: "Ingresos",
+  TRANSFER_IN: "Transferencia",
+  TRANSFER_OUT: "Transferencia",
+  LOAN_PAYMENTS: "Cuotas",
+  BANK_FEES: "Impuestos y banco",
+  ENTERTAINMENT: "Otros",
+  FOOD_AND_DRINK: "Comida",
+  GENERAL_MERCHANDISE: "Compras",
+  HOME_IMPROVEMENT: "Compras",
+  MEDICAL: "Otros",
+  PERSONAL_CARE: "Otros",
+  GENERAL_SERVICES: "Servicios",
+  GOVERNMENT_AND_NON_PROFIT: "Impuestos y banco",
+  TRANSPORTATION: "Carro",
+  TRAVEL: "Otros",
+  RENT_AND_UTILITIES: "Servicios",
+};
+
+// ---------------------------------------------------------------- utilidades
+const enc = new TextEncoder();
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const b64url = (buf) => b64(buf).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const rnd = (n = 16) => crypto.getRandomValues(new Uint8Array(n));
+const r2 = (n) => Math.round(n * 100) / 100;
+
+function cors(req) {
+  const o = req.headers.get("origin") || "*";
+  return {
+    "access-control-allow-origin": o,
+    "access-control-allow-headers": "authorization, content-type",
+    "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
+    "access-control-max-age": "86400",
+    vary: "origin",
+  };
+}
+function json(req, body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: Object.assign({ "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }, cors(req)),
+  });
+}
+const fail = (req, status, code, message) => json(req, { error: { code, message } }, status);
+
+async function getJ(env, key, def) {
+  const v = await env.DB.get(key, "json");
+  return v == null ? def : v;
+}
+const putJ = (env, key, val) => env.DB.put(key, JSON.stringify(val));
+
+async function pbkdf2(password, salt) {
+  const k = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 100000 }, k, 256);
+  return b64(bits);
+}
+async function hmac(keyB64, data) {
+  const raw = Uint8Array.from(atob(keyB64), (c) => c.charCodeAt(0));
+  const k = await crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return b64url(await crypto.subtle.sign("HMAC", k, enc.encode(data)));
+}
+async function makeToken(auth) {
+  const exp = Date.now() + 1000 * 60 * 60 * 24 * 30; // 30 días
+  return exp + "." + (await hmac(auth.key, "s." + exp));
+}
+async function checkToken(env, req) {
+  const h = req.headers.get("authorization") || "";
+  const t = h.startsWith("Bearer ") ? h.slice(7) : "";
+  const [exp, sig] = t.split(".");
+  if (!exp || !sig || Number(exp) < Date.now()) return false;
+  const auth = await getJ(env, "auth", null);
+  if (!auth) return false;
+  return (await hmac(auth.key, "s." + exp)) === sig;
+}
+
+// Fecha de hoy en Miami, "YYYY-MM-DD"
+function today(d = new Date()) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+}
+function addDays(s, n) {
+  const d = new Date(s + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+const dow = (s) => new Date(s + "T12:00:00Z").getUTCDay(); // 0 = domingo
+
+// ---------------------------------------------------------------- ajustes
+async function settings(env) {
+  const s = await getJ(env, "settings", {});
+  if (!s.tags) s.tags = DEFAULT_TAGS;
+  if (!s.rules) s.rules = DEFAULT_RULES;
+  if (!s.clients) s.clients = ["Gaby Flowers", "Ruiz Creations"];
+  return s;
+}
+function publicSettings(s) {
+  const p = s.plaid || {};
+  return {
+    tags: s.tags,
+    rules: s.rules,
+    clients: s.clients,
+    bankFrom: s.bankFrom || "2026-12-14",
+    email: s.email || "",
+    emailReady: !!s.resendKey,
+    telegram: s.telegram ? { bot: s.telegram.bot || "", linked: !!s.telegram.chat_id, user: s.telegram.user || "", link: s.telegram.chat_id ? "" : `https://t.me/${s.telegram.bot}?start=${s.telegram.code}` } : null,
+    plaid: { configured: !!(p.client_id && p.secret), env: p.env || "sandbox", client_id: p.client_id ? p.client_id.slice(0, 6) + "…" : "" },
+  };
+}
+
+// ---------------------------------------------------------------- etiquetado
+function autoTag(tx, s) {
+  const text = ((tx.merchant || "") + " " + (tx.name || "")).toLowerCase();
+  const dir = tx.amount >= 0 ? "in" : "out";
+  for (const r of s.rules) {
+    if (!r.match && !r.amount) continue;
+    if (r.dir && r.dir !== dir) continue;
+    const okText = !r.match || text.includes(String(r.match).toLowerCase());
+    const okAmount = !r.amount || Math.abs(Math.abs(tx.amount) - Number(r.amount)) <= Math.max(1, Number(r.amount) * 0.01);
+    if (okText && okAmount) {
+      tx.tag = r.tag;
+      if (r.client) tx.client = r.client;
+      tx.auto = "regla";
+      return tx;
+    }
+  }
+  const primary = tx.pfc && Object.keys(PFC).find((k) => tx.pfc === k || tx.pfc.startsWith(k + "_"));
+  if (primary) {
+    tx.tag = PFC[primary];
+    tx.auto = "plaid";
+  } else tx.tag = dir === "in" ? "Ingresos" : "Otros";
+  if (tx.tag === "Ingresos" && dir === "out") tx.tag = "Otros";
+  return tx;
+}
+
+// ---------------------------------------------------------------- Plaid
+async function plaid(s, path, body) {
+  const p = s.plaid || {};
+  if (!p.client_id || !p.secret) throw Object.assign(new Error("Faltan las llaves de Plaid"), { code: "no_plaid" });
+  const host = p.env === "production" ? "https://production.plaid.com" : "https://sandbox.plaid.com";
+  const res = await fetch(host + path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(Object.assign({ client_id: p.client_id, secret: p.secret }, body)),
+  });
+  const data = await res.json();
+  if (!res.ok) throw Object.assign(new Error(data.error_message || "Error de Plaid"), { code: data.error_code || "plaid" });
+  return data;
+}
+
+function fromPlaid(t) {
+  return {
+    id: "p_" + t.transaction_id,
+    date: t.authorized_date || t.date,
+    amount: r2(-t.amount), // Plaid: positivo = sale. Aquí: positivo = entra.
+    name: t.name || "",
+    merchant: t.merchant_name || (t.counterparties && t.counterparties[0] && t.counterparties[0].name) || "",
+    pfc: t.personal_finance_category ? t.personal_finance_category.detailed || t.personal_finance_category.primary : "",
+    logo: t.logo_url || (t.counterparties && t.counterparties[0] && t.counterparties[0].logo_url) || "",
+    pending: !!t.pending,
+    pendingId: t.pending_transaction_id ? "p_" + t.pending_transaction_id : undefined,
+    account: t.account_id,
+    source: "plaid",
+  };
+}
+
+async function syncAll(env, opts = {}) {
+  const s = await settings(env);
+  const store = await getJ(env, "plaid", { items: [] });
+  if (!store.items.length) return { added: 0, modified: 0, removed: 0 };
+  let txs = await getJ(env, "tx", []);
+  const byId = new Map(txs.map((t) => [t.id, t]));
+  const fresh = []; // movimientos nuevos para avisar por Telegram
+  let added = 0, modified = 0, removed = 0;
+  for (const item of store.items) {
+    const quiet = !item.cursor || opts.quiet; // la primera descarga trae el historial: no se avisa
+    const since = addDays(today(), -4);
+    let more = true, guard = 0;
+    const removedNow = new Map();
+    while (more && guard++ < 20) {
+      const r = await plaid(s, "/transactions/sync", { access_token: item.access_token, cursor: item.cursor || undefined, count: 500 });
+      for (const t of r.removed) {
+        const id = "p_" + t.transaction_id;
+        if (byId.has(id)) { removedNow.set(id, byId.get(id)); byId.delete(id); removed++; }
+      }
+      for (const t of r.added.concat(r.modified)) {
+        const n = fromPlaid(t);
+        // lo anterior a bankFrom ya está en el libro (importado): no se duplica
+        if (n.date < (s.bankFrom || "2026-12-14")) continue;
+        // cuando un pendiente se confirma, Plaid le cambia el id: se hereda lo que ya tenía
+        const old = byId.get(n.id) || (n.pendingId && (byId.get(n.pendingId) || removedNow.get(n.pendingId)));
+        if (n.pendingId && byId.has(n.pendingId)) { byId.delete(n.pendingId); removed++; }
+        if (old) {
+          for (const k of ["tag", "client", "note", "orders", "sales", "manualTag", "auto", "notified", "asked"]) if (old[k] !== undefined) n[k] = old[k];
+          if (!old.manualTag) autoTag(n, s);
+          modified++;
+        } else {
+          autoTag(n, s);
+          added++;
+          if (!quiet && n.date >= since) fresh.push(n);
+        }
+        byId.set(n.id, n);
+      }
+      item.cursor = r.next_cursor;
+      more = r.has_more;
+    }
+    try {
+      const a = await plaid(s, "/accounts/get", { access_token: item.access_token });
+      item.accounts = a.accounts.map((x) => ({
+        id: x.account_id, name: x.name, mask: x.mask, type: x.subtype || x.type,
+        current: x.balances.current, available: x.balances.available,
+      }));
+      delete item.error;
+    } catch (e) {
+      item.error = e.message;
+    }
+  }
+  txs = [...byId.values()].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  store.lastSync = new Date().toISOString();
+  if (fresh.length && s.telegram && s.telegram.chat_id) {
+    const balance = store.items.flatMap((i) => i.accounts || []).reduce((a, x) => a + (x.current || 0), 0);
+    for (const t of fresh) {
+      try { await tgAnnounce(env, s, t, balance); } catch (e) {}
+    }
+  }
+  await putJ(env, "tx", txs);
+  await putJ(env, "plaid", store);
+  return { added, modified, removed, notified: fresh.length };
+}
+
+// ---------------------------------------------------------------- Telegram
+// Bot gratis: avisa cada movimiento, pregunta los desconocidos con botones y aprende.
+async function tg(s, method, body) {
+  const res = await fetch(`https://api.telegram.org/bot${s.telegram.token}/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!data.ok) throw Object.assign(new Error(data.description || "Error de Telegram"), { code: "telegram" });
+  return data.result;
+}
+const esc = (x) => String(x == null ? "" : x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const who = (t) => t.merchant || t.name || "algo";
+const tagEmoji = {
+  Ingresos: "💰", Salarios: "👥", Bonos: "🎁", Herramientas: "🛠", Publicidad: "📣", Carro: "🚗", Cuotas: "💳",
+  Equipos: "💻", Comida: "🍔", Compras: "🛍", Servicios: "🔌", "Impuestos y banco": "🏦", Otros: "📦", Transferencia: "🔁",
+};
+const em = (tag) => tagEmoji[tag] || "🏷";
+
+function tagKeyboard(s, t) {
+  const tags = s.tags.filter((x) => (t.amount >= 0 ? true : x.id !== "Ingresos"));
+  const rows = [];
+  for (let i = 0; i < tags.length; i += 3) {
+    rows.push(tags.slice(i, i + 3).map((x) => ({ text: `${em(x.id)} ${x.id}`, callback_data: `t|${s.tags.indexOf(x)}|${t.id}`.slice(0, 64) })));
+  }
+  if (t.amount >= 0) rows.unshift(s.clients.map((c, i) => ({ text: `💰 ${c}`, callback_data: `c|${i}|${t.id}`.slice(0, 64) })));
+  return { inline_keyboard: rows };
+}
+
+async function tgAnnounce(env, s, t, balance) {
+  const known = t.auto === "regla";
+  const amt = money(Math.abs(t.amount));
+  const saldo = balance ? `\n<i>Saldo: ${money(balance)}</i>` : "";
+  const pend = t.pending ? " <i>(pendiente)</i>" : "";
+  if (t.amount >= 0) {
+    if (known && t.client) {
+      await tg(s, "sendMessage", { chat_id: s.telegram.chat_id, parse_mode: "HTML", text: `💰 <b>Entró ${amt}</b> de ${esc(t.client)}${pend}${saldo}` });
+      t.notified = true;
+      return;
+    }
+    const m = await tg(s, "sendMessage", {
+      chat_id: s.telegram.chat_id, parse_mode: "HTML",
+      text: `💰 <b>Entraron ${amt}</b>${pend}\n${esc(who(t))}\n\n¿De quién es? Toca un botón o respóndeme este mensaje.${saldo}`,
+      reply_markup: tagKeyboard(s, t),
+    });
+    await rememberAsk(env, m.message_id, t.id);
+    t.asked = true;
+    return;
+  }
+  if (known) {
+    await tg(s, "sendMessage", {
+      chat_id: s.telegram.chat_id, parse_mode: "HTML", disable_notification: true,
+      text: `${em(t.tag)} <b>−${amt}</b> ${esc(who(t))} → <b>${esc(t.tag)}</b> ✅${pend}${saldo}`,
+      reply_markup: { inline_keyboard: [[{ text: "✏️ Cambiar etiqueta", callback_data: `e|0|${t.id}`.slice(0, 64) }]] },
+    });
+    t.notified = true;
+    return;
+  }
+  const guess = t.tag && t.tag !== "Otros" ? `\nCreo que es <b>${esc(t.tag)}</b>, pero confírmame.` : "";
+  const m = await tg(s, "sendMessage", {
+    chat_id: s.telegram.chat_id, parse_mode: "HTML",
+    text: `❓ <b>¿Gastaste ${amt} en ${esc(who(t))}?</b>${pend}\n${t.date}${guess}\n\n¿De qué fue? Toca una etiqueta, o respóndeme este mensaje con lo que fue (ej: "comida del equipo").${saldo}`,
+    reply_markup: tagKeyboard(s, t),
+  });
+  await rememberAsk(env, m.message_id, t.id);
+  t.asked = true;
+}
+
+async function rememberAsk(env, msgId, txId) {
+  const asks = await getJ(env, "asks", {});
+  asks[msgId] = txId;
+  const keys = Object.keys(asks);
+  if (keys.length > 400) for (const k of keys.slice(0, keys.length - 400)) delete asks[k];
+  await putJ(env, "asks", asks);
+}
+
+function merchantKey(t) {
+  return (t.merchant || t.name || "").toLowerCase().replace(/[#*0-9]+/g, " ").replace(/\s+/g, " ").trim().split(" ").slice(0, 3).join(" ");
+}
+
+// Pone etiqueta y aprende: si es la 2.ª vez que ese comercio lleva la misma etiqueta, crea la regla sola.
+function applyTag(s, txs, t, tag, client) {
+  t.tag = tag;
+  if (client) t.client = client;
+  t.manualTag = true;
+  delete t.auto;
+  delete t.asked;
+  const key = merchantKey(t);
+  if (key.length < 3) return null;
+  const exists = s.rules.find((r) => r.match === key);
+  if (exists) return null;
+  const same = txs.filter((o) => o.id !== t.id && o.manualTag && merchantKey(o) === key && o.tag === tag).length;
+  if (same >= 1) {
+    s.rules.unshift({ match: key, tag, client: client || undefined, dir: t.amount >= 0 ? "in" : "out" });
+    for (const o of txs) if (!o.manualTag && merchantKey(o) === key) { o.tag = tag; if (client) o.client = client; o.auto = "regla"; }
+    return key;
+  }
+  return null;
+}
+
+async function tgWebhook(req, env, u) {
+  const s = await settings(env);
+  if (!s.telegram || !s.telegram.token) return new Response("no");
+  if (req.headers.get("x-telegram-bot-api-secret-token") !== s.telegram.secret) return new Response("no", { status: 403 });
+  u = u || {};
+  const chatOk = (id) => s.telegram.chat_id && String(id) === String(s.telegram.chat_id);
+
+  // Botones
+  if (u.callback_query) {
+    const q = u.callback_query;
+    if (!chatOk(q.message && q.message.chat.id)) return new Response("ok");
+    const [kind, idx, txId] = (q.data || "").split("|");
+    const txs = await getJ(env, "tx", []);
+    const t = txs.find((x) => x.id === txId) || txs.find((x) => x.pendingId === txId);
+    if (!t) { await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Ya no encuentro ese movimiento" }); return new Response("ok"); }
+    if (kind === "e") {
+      await tg(s, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: tagKeyboard(s, t) });
+      await tg(s, "answerCallbackQuery", { callback_query_id: q.id });
+      return new Response("ok");
+    }
+    let tag, client, learned = null;
+    if (kind === "c") { tag = "Ingresos"; client = s.clients[Number(idx)]; }
+    else tag = (s.tags[Number(idx)] || {}).id;
+    if (kind === "r") {
+      // "Siempre así": regla inmediata
+      const key = merchantKey(t);
+      if (key.length >= 3 && !s.rules.some((r) => r.match === key)) {
+        s.rules.unshift({ match: key, tag: t.tag, client: t.client || undefined, dir: t.amount >= 0 ? "in" : "out" });
+        for (const o of txs) if (!o.manualTag && merchantKey(o) === key) { o.tag = t.tag; if (t.client) o.client = t.client; o.auto = "regla"; }
+        await putJ(env, "settings", s);
+        await putJ(env, "tx", txs);
+      }
+      await tg(s, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, parse_mode: "HTML", text: `🧠 Listo. Desde ahora <b>${esc(who(t))}</b> va solo a <b>${esc(t.tag)}</b>.` });
+      await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Aprendido" });
+      return new Response("ok");
+    }
+    if (kind === "n") {
+      await tg(s, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } });
+      await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Ok, solo esta vez" });
+      return new Response("ok");
+    }
+    if (!tag) return new Response("ok");
+    learned = applyTag(s, txs, t, tag, client);
+    await putJ(env, "tx", txs);
+    if (learned) await putJ(env, "settings", s);
+    const sign = t.amount >= 0 ? "+" : "−";
+    const head = `${em(tag)} <b>${sign}${money(Math.abs(t.amount))}</b> ${esc(who(t))} → <b>${esc(client || tag)}</b> ✅`;
+    const already = s.rules.some((r) => r.match === merchantKey(t));
+    const kb = learned || already ? { inline_keyboard: [] } : {
+      inline_keyboard: [[
+        { text: "🧠 Siempre así", callback_data: `r|0|${t.id}`.slice(0, 64) },
+        { text: "Solo esta vez", callback_data: `n|0|${t.id}`.slice(0, 64) },
+      ]],
+    };
+    const extra = learned ? `\n🧠 Ya lo vi dos veces: desde ahora lo etiqueto solo.` : already ? "" : `\n¿Lo etiqueto así siempre?`;
+    await tg(s, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, parse_mode: "HTML", text: head + extra, reply_markup: kb });
+    await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Guardado" });
+    return new Response("ok");
+  }
+
+  const m = u.message;
+  if (!m || !m.text) return new Response("ok");
+  const text = m.text.trim();
+
+  // Vincular: /start CODIGO (el código sale en el panel)
+  if (text.startsWith("/start")) {
+    const code = text.split(/\s+/)[1];
+    if (!s.telegram.chat_id && code && code === s.telegram.code) {
+      s.telegram.chat_id = m.chat.id;
+      s.telegram.user = (m.from && (m.from.first_name || m.from.username)) || "";
+      await putJ(env, "settings", s);
+      await tg(s, "sendMessage", {
+        chat_id: m.chat.id, parse_mode: "HTML",
+        text: `🦁 <b>Lion Cuentas conectado.</b>\n\nTe aviso cada vez que entre o salga plata. Si no sé qué fue un gasto, te pregunto y tú lo marcas con un botón. Lo que se repite lo aprendo solo.\n\n<b>Comandos</b>\n/semana  cómo va la semana\n/mes  cómo va el mes\n/saldo  saldo del banco\n/pendientes  gastos sin explicar\n/gasto 25 comida almuerzo  anotar a mano\n/ingreso 790 gaby  anotar un pago`,
+      });
+    } else if (!chatOk(m.chat.id)) {
+      await tg(s, "sendMessage", { chat_id: m.chat.id, text: "Este bot es privado." });
+    }
+    return new Response("ok");
+  }
+  if (!chatOk(m.chat.id)) return new Response("ok");
+
+  const txs = await getJ(env, "tx", []);
+  const say = (html, extra) => tg(s, "sendMessage", Object.assign({ chat_id: m.chat.id, parse_mode: "HTML", text: html }, extra || {}));
+
+  // Respuesta a una pregunta: se guarda como nota y, si nombra una etiqueta, se etiqueta
+  if (m.reply_to_message) {
+    const asks = await getJ(env, "asks", {});
+    const txId = asks[m.reply_to_message.message_id];
+    const t = txId && (txs.find((x) => x.id === txId) || txs.find((x) => x.pendingId === txId));
+    if (t) {
+      t.note = text;
+      const low = text.toLowerCase();
+      const tag = s.tags.find((x) => low.includes(x.id.toLowerCase()) || (WORDS[x.id] || []).some((w) => low.includes(w)));
+      const client = s.clients.find((c) => low.includes(c.toLowerCase().split(" ")[0]));
+      let learned = null;
+      if (client && t.amount >= 0) learned = applyTag(s, txs, t, "Ingresos", client);
+      else if (tag) learned = applyTag(s, txs, t, tag.id);
+      await putJ(env, "tx", txs);
+      if (learned) await putJ(env, "settings", s);
+      if (tag || client) {
+        await say(`📝 Anotado: <b>${esc(who(t))}</b> ${money(Math.abs(t.amount))} → <b>${esc(client || tag.id)}</b>\n<i>"${esc(text)}"</i>${learned ? "\n🧠 Desde ahora lo etiqueto solo." : ""}`);
+      } else {
+        await say(`📝 Guardé la nota: <i>"${esc(text)}"</i>\n¿En qué etiqueta lo pongo?`, { reply_markup: tagKeyboard(s, t) });
+      }
+      return new Response("ok");
+    }
+  }
+
+  const cmd = text.split(/\s+/)[0].toLowerCase().replace(/@.*/, "");
+  if (cmd === "/semana" || cmd === "/mes") {
+    const d = today();
+    const from = cmd === "/mes" ? d.slice(0, 8) + "01" : addDays(d, -((dow(d) + 6) % 7));
+    const r = summarize(txs, s.tags, from, d);
+    const lines = r.byTag.slice(0, 8).map((x) => `${em(x.tag)} ${esc(x.tag)}: <b>${money(x.total)}</b> <i>(${x.pct}%)</i>`).join("\n");
+    const cl = r.byClient.map((c) => `💰 ${esc(c.client)}: <b>${money(c.total)}</b>`).join("\n");
+    await say(`📊 <b>${cmd === "/mes" ? "Este mes" : "Esta semana"}</b> (desde ${from})\n\n🟢 Entró: <b>${money(r.income)}</b>\n🔴 Salió: <b>${money(r.expenses)}</b>\n${r.net >= 0 ? "✨" : "⚠️"} Ganancia: <b>${money(r.net)}</b>\n\n${cl}\n\n${lines || "Sin gastos todavía."}`);
+    return new Response("ok");
+  }
+  if (cmd === "/saldo") {
+    const store = await getJ(env, "plaid", { items: [] });
+    const accs = store.items.flatMap((i) => i.accounts || []);
+    if (!accs.length) { await say("Todavía no hay banco conectado."); return new Response("ok"); }
+    await say(accs.map((a) => `🏦 ${esc(a.name)} ••${esc(a.mask || "")}: <b>${money(a.current)}</b>`).join("\n"));
+    return new Response("ok");
+  }
+  if (cmd === "/pendientes") {
+    const pend = txs.filter((t) => t.asked || (!t.manualTag && t.auto !== "regla" && t.source === "plaid")).slice(0, 8);
+    if (!pend.length) { await say("✅ No hay nada pendiente. Todo está etiquetado."); return new Response("ok"); }
+    await say(`❓ Tengo <b>${pend.length}</b> sin explicar. Te los mando:`);
+    for (const t of pend) {
+      const mm = await say(`❓ <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</b> ${esc(who(t))} · ${t.date}`, { reply_markup: tagKeyboard(s, t) });
+      await rememberAsk(env, mm.message_id, t.id);
+    }
+    return new Response("ok");
+  }
+  if (cmd === "/gasto" || cmd === "/ingreso") {
+    const parts = text.split(/\s+/).slice(1);
+    const amount = Number((parts.shift() || "").replace(/[$,]/g, ""));
+    if (!amount) { await say(`Escríbelo así: <code>${cmd} 25 comida almuerzo</code>`); return new Response("ok"); }
+    const rest = parts.join(" ");
+    const low = rest.toLowerCase();
+    const t = { id: "m_" + b64url(rnd(9)), date: today(), amount: r2(cmd === "/gasto" ? -amount : amount), name: rest || (cmd === "/gasto" ? "Gasto" : "Ingreso"), merchant: "", source: "manual", manualTag: true };
+    if (cmd === "/ingreso") {
+      t.tag = "Ingresos";
+      t.client = s.clients.find((c) => low.includes(c.toLowerCase().split(" ")[0])) || undefined;
+    } else {
+      const tag = s.tags.find((x) => low.includes(x.id.toLowerCase()) || (WORDS[x.id] || []).some((w) => low.includes(w)));
+      if (tag) t.tag = tag.id;
+      else { autoTag(t, s); t.manualTag = true; }
+    }
+    txs.unshift(t);
+    await putJ(env, "tx", txs);
+    await say(`${em(t.tag)} Anotado: <b>${t.amount >= 0 ? "+" : "−"}${money(amount)}</b> ${esc(t.name)} → <b>${esc(t.client || t.tag)}</b>`, {
+      reply_markup: { inline_keyboard: [[{ text: "✏️ Cambiar etiqueta", callback_data: `e|0|${t.id}` }]] },
+    });
+    return new Response("ok");
+  }
+  await say("Comandos: /semana /mes /saldo /pendientes /gasto /ingreso\nPara explicar un gasto, respóndele al mensaje donde te pregunté.");
+  return new Response("ok");
+}
+
+// Palabras que apuntan a cada etiqueta cuando el dueño responde con texto libre
+const WORDS = {
+  Comida: ["comida", "almuerzo", "cena", "desayuno", "restaurante", "mercado"],
+  Salarios: ["salario", "sueldo", "pago a", "nómina", "nomina"],
+  Bonos: ["bono"],
+  Herramientas: ["herramienta", "app", "suscripción", "suscripcion", "software", "ia "],
+  Publicidad: ["anuncio", "publicidad", "ads", "pauta"],
+  Carro: ["carro", "gasolina", "gas", "peaje", "parqueadero", "uber"],
+  Cuotas: ["cuota", "préstamo", "prestamo"],
+  Equipos: ["computador", "celular", "laptop", "monitor"],
+  Compras: ["ropa", "compra", "regalo", "tienda"],
+  Servicios: ["internet", "luz", "agua", "teléfono", "telefono", "renta"],
+  "Impuestos y banco": ["impuesto", "banco", "comisión", "comision", "fee"],
+  Transferencia: ["transferencia", "pasé a", "pase a", "ahorro", "mi cuenta"],
+};
+
+// ---------------------------------------------------------------- reportes
+function counts(t, tags) {
+  const tg = tags.find((x) => x.id === t.tag);
+  return !(tg && tg.kind === "skip");
+}
+
+function summarize(txs, tags, from, to) {
+  const inRange = txs.filter((t) => t.date >= from && t.date <= to && counts(t, tags));
+  let inc = 0, out = 0;
+  const byTag = {}, byClient = {};
+  let orders = 0, sales = 0;
+  for (const t of inRange) {
+    if (t.amount >= 0) {
+      inc += t.amount;
+      const c = t.client || "Otros ingresos";
+      byClient[c] = byClient[c] || { total: 0, orders: 0, sales: 0, n: 0 };
+      byClient[c].total += t.amount;
+      byClient[c].n++;
+      byClient[c].orders += Number(t.orders) || 0;
+      byClient[c].sales += Number(t.sales) || 0;
+      orders += Number(t.orders) || 0;
+      sales += Number(t.sales) || 0;
+    } else {
+      out += -t.amount;
+      const k = t.tag || "Otros";
+      byTag[k] = byTag[k] || { total: 0, n: 0, items: [] };
+      byTag[k].total += -t.amount;
+      byTag[k].n++;
+      byTag[k].items.push({ name: t.merchant || t.name, amount: -t.amount, date: t.date });
+    }
+  }
+  const tagsArr = Object.entries(byTag)
+    .map(([tag, v]) => ({ tag, total: r2(v.total), n: v.n, pct: out ? Math.round((v.total / out) * 1000) / 10 : 0, items: v.items.sort((a, b) => b.amount - a.amount).slice(0, 6) }))
+    .sort((a, b) => b.total - a.total);
+  const clientsArr = Object.entries(byClient).map(([client, v]) => ({ client, total: r2(v.total), n: v.n, orders: v.orders, sales: r2(v.sales) })).sort((a, b) => b.total - a.total);
+  const top = inRange.filter((t) => t.amount < 0).sort((a, b) => a.amount - b.amount).slice(0, 5).map((t) => ({ name: t.merchant || t.name, amount: -t.amount, date: t.date, tag: t.tag }));
+  return { from, to, income: r2(inc), expenses: r2(out), net: r2(inc - out), n: inRange.length, byTag: tagsArr, byClient: clientsArr, top, orders, sales: r2(sales) };
+}
+
+const money = (n) => (n < 0 ? "−" : "") + "$" + Math.abs(Number(n || 0)).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function pctChange(a, b) {
+  if (!b) return null;
+  return Math.round(((a - b) / b) * 100);
+}
+
+function narrate(cur, prev, kind) {
+  const lab = kind === "month" ? "este mes" : "esta semana";
+  const labPrev = kind === "month" ? "el mes pasado" : "la semana pasada";
+  const lines = [];
+  const clientes = cur.byClient.map((c) => `${c.client} ${money(c.total)}`).join(", ");
+  lines.push(`Entraron ${money(cur.income)}${clientes ? " (" + clientes + ")" : ""}.`);
+  lines.push(`Salieron ${money(cur.expenses)} en ${cur.byTag.reduce((a, t) => a + t.n, 0)} gastos.`);
+  if (cur.byTag[0]) {
+    const t = cur.byTag[0];
+    lines.push(`Lo que más pesó fue ${t.tag}: ${money(t.total)} (${t.pct}% de los gastos).`);
+  }
+  const gan = cur.net >= 0 ? `Quedó una ganancia de ${money(cur.net)}` : `Se gastó ${money(-cur.net)} más de lo que entró`;
+  const ch = pctChange(cur.net, prev.net);
+  lines.push(gan + (ch != null && prev.net > 0 ? `, ${ch >= 0 ? "+" : ""}${ch}% frente a ${labPrev}.` : "."));
+  // etiquetas que subieron mucho
+  const up = [];
+  for (const t of cur.byTag) {
+    const p = prev.byTag.find((x) => x.tag === t.tag);
+    if (p && t.total > p.total * 1.3 && t.total - p.total > 50) up.push(`${t.tag} subió de ${money(p.total)} a ${money(t.total)}`);
+    if (!p && t.total > 100) up.push(`${t.tag} es nuevo ${lab}: ${money(t.total)}`);
+  }
+  if (up.length) lines.push("Ojo: " + up.slice(0, 3).join("; ") + ".");
+  if (cur.orders) lines.push(`Los clientes reportaron ${cur.orders} órdenes por ${money(cur.sales)} en ventas.`);
+  return lines.join(" ");
+}
+
+async function buildReport(env, kind, refDate) {
+  const s = await settings(env);
+  const txs = await getJ(env, "tx", []);
+  let from, to, pFrom, pTo, title;
+  if (kind === "month") {
+    // mes completo anterior a refDate (refDate = día 1 del mes nuevo) o el mes de refDate si se pide a mano
+    const d = refDate || today();
+    const [y, m] = d.split("-").map(Number);
+    from = `${y}-${String(m).padStart(2, "0")}-01`;
+    const next = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`;
+    to = addDays(next, -1);
+    const pm = m === 1 ? 12 : m - 1, py = m === 1 ? y - 1 : y;
+    pFrom = `${py}-${String(pm).padStart(2, "0")}-01`;
+    pTo = addDays(from, -1);
+    const meses = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+    title = `Cierre de ${meses[m - 1]} ${y}`;
+  } else {
+    // semana lunes a domingo que termina el domingo de refDate
+    const d = refDate || today();
+    to = addDays(d, dow(d) === 0 ? 0 : 7 - dow(d));
+    from = addDays(to, -6);
+    pTo = addDays(from, -1);
+    pFrom = addDays(pTo, -6);
+    title = `Semana del ${from.slice(8)}/${from.slice(5, 7)} al ${to.slice(8)}/${to.slice(5, 7)}`;
+  }
+  const cur = summarize(txs, s.tags, from, to);
+  const prev = summarize(txs, s.tags, pFrom, pTo);
+  const plaidStore = await getJ(env, "plaid", { items: [] });
+  const balance = plaidStore.items.flatMap((i) => i.accounts || []).reduce((a, x) => a + (x.current || 0), 0);
+  const rep = {
+    id: kind + "_" + from,
+    kind, title, from, to,
+    created: new Date().toISOString(),
+    cur, prev: { income: prev.income, expenses: prev.expenses, net: prev.net, byTag: prev.byTag.map((t) => ({ tag: t.tag, total: t.total })) },
+    balance: plaidStore.items.length ? r2(balance) : null,
+    text: narrate(cur, prev, kind),
+  };
+  let reps = await getJ(env, "reports", []);
+  reps = [rep].concat(reps.filter((r) => r.id !== rep.id)).slice(0, 120);
+  await putJ(env, "reports", reps);
+  await sendEmail(env, s, rep);
+  await tgReport(s, rep);
+  return rep;
+}
+
+async function tgReport(s, rep) {
+  if (!s.telegram || !s.telegram.chat_id) return;
+  const bars = (pct) => "▰".repeat(Math.max(1, Math.round(pct / 10))) + "▱".repeat(Math.max(0, 10 - Math.round(pct / 10)));
+  const tags = rep.cur.byTag.slice(0, 10).map((t) => `${em(t.tag)} <b>${esc(t.tag)}</b> ${money(t.total)}\n<code>${bars(t.pct)}</code> ${t.pct}%`).join("\n");
+  const cl = rep.cur.byClient.map((c) => `💰 ${esc(c.client)}: <b>${money(c.total)}</b>`).join("\n");
+  const head = rep.kind === "month" ? "🗓 <b>CIERRE DEL MES</b>" : "📈 <b>REPORTE DEL DOMINGO</b>";
+  const html = `${head}\n<b>${esc(rep.title)}</b>\n\n🟢 Entró <b>${money(rep.cur.income)}</b>\n🔴 Salió <b>${money(rep.cur.expenses)}</b>\n${rep.cur.net >= 0 ? "✨" : "⚠️"} Ganancia <b>${money(rep.cur.net)}</b>${rep.balance != null ? `\n🏦 Saldo <b>${money(rep.balance)}</b>` : ""}\n\n${cl}\n\n<b>En qué se fue la plata</b>\n${tags || "Sin gastos."}\n\n🦁 ${esc(rep.text)}`;
+  try {
+    await tg(s, "sendMessage", { chat_id: s.telegram.chat_id, parse_mode: "HTML", text: html.slice(0, 4000), reply_markup: { inline_keyboard: [[{ text: "Abrir el panel", url: "https://lionsystemsgroup.com/cuentas/" }]] } });
+  } catch (e) {}
+}
+
+async function sendEmail(env, s, rep) {
+  if (!s.resendKey || !s.email) return;
+  const rows = rep.cur.byTag.map((t) => `<tr><td style="padding:6px 10px">${t.tag}</td><td style="padding:6px 10px;text-align:right">${money(t.total)}</td><td style="padding:6px 10px;text-align:right;color:#888">${t.pct}%</td></tr>`).join("");
+  const html = `<div style="font-family:Helvetica,Arial,sans-serif;background:#0b0b10;color:#f3ede2;padding:28px;border-radius:14px">
+    <div style="color:#D6B25E;letter-spacing:.2em;font-size:11px;text-transform:uppercase">Lion Cuentas</div>
+    <h2 style="margin:6px 0 16px">${rep.title}</h2>
+    <p style="font-size:15px;line-height:1.6">${rep.text}</p>
+    <p><b style="color:#34E3A0">Entró ${money(rep.cur.income)}</b> · <b style="color:#FF6B8B">Salió ${money(rep.cur.expenses)}</b> · <b>Ganancia ${money(rep.cur.net)}</b></p>
+    <table style="border-collapse:collapse;width:100%;background:#15151d;border-radius:10px">${rows}</table>
+    <p style="margin-top:18px"><a style="color:#D6B25E" href="https://lionsystemsgroup.com/cuentas/">Abrir el panel</a></p></div>`;
+  try {
+    await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { authorization: "Bearer " + s.resendKey, "content-type": "application/json" },
+      body: JSON.stringify({ from: s.emailFrom || "Lion Cuentas <onboarding@resend.dev>", to: [s.email], subject: "Lion · " + rep.title, html }),
+    });
+  } catch (e) {}
+}
+
+// ---------------------------------------------------------------- rutas
+async function handle(req, env) {
+  const url = new URL(req.url);
+  const p = url.pathname.replace(/\/+$/, "").replace(/^\/api/, "") || "/";
+  if (req.method === "OPTIONS") return new Response(null, { headers: cors(req) });
+  const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
+
+  if (p === "/" || p === "/status") {
+    const auth = await getJ(env, "auth", null);
+    return json(req, { ok: true, version: VERSION, needsSetup: !auth });
+  }
+
+  if (p === "/tg" && req.method === "POST") return tgWebhook(req, env, body);
+
+  if (p.startsWith("/plaid-hook/") && req.method === "POST") {
+    // Plaid avisa que hay movimientos nuevos: se sincroniza enseguida (la ruta lleva una clave secreta)
+    const s = await settings(env);
+    if (!s.hookKey || p !== "/plaid-hook/" + s.hookKey) return new Response("no", { status: 403 });
+    const h = body;
+    if (h && (h.webhook_code === "SYNC_UPDATES_AVAILABLE" || h.webhook_type === "TRANSACTIONS")) {
+      try { await syncAll(env); } catch (e) {}
+    }
+    return json(req, { ok: true });
+  }
+
+  if (p === "/setup" && req.method === "POST") {
+    if (await getJ(env, "auth", null)) return fail(req, 409, "exists", "Ya hay una contraseña");
+    if (!body.password || body.password.length < 8) return fail(req, 400, "weak", "La contraseña necesita al menos 8 caracteres");
+    const salt = rnd();
+    const auth = { salt: b64(salt), hash: await pbkdf2(body.password, salt), key: b64(rnd(32)) };
+    await putJ(env, "auth", auth);
+    return json(req, { token: await makeToken(auth) });
+  }
+
+  if (p === "/login" && req.method === "POST") {
+    const auth = await getJ(env, "auth", null);
+    if (!auth) return fail(req, 409, "setup", "Primero crea la contraseña");
+    const salt = Uint8Array.from(atob(auth.salt), (c) => c.charCodeAt(0));
+    if ((await pbkdf2(body.password || "", salt)) !== auth.hash) {
+      await new Promise((r) => setTimeout(r, 600));
+      return fail(req, 401, "bad_password", "Contraseña incorrecta");
+    }
+    return json(req, { token: await makeToken(auth) });
+  }
+
+  if (!(await checkToken(env, req))) return fail(req, 401, "auth", "Inicia sesión");
+
+  try {
+    if (p === "/data" && req.method === "GET") {
+      const [s, txs, store, reps] = await Promise.all([settings(env), getJ(env, "tx", []), getJ(env, "plaid", { items: [] }), getJ(env, "reports", [])]);
+      return json(req, {
+        settings: publicSettings(s),
+        tx: txs,
+        reports: reps,
+        bank: {
+          lastSync: store.lastSync || null,
+          items: store.items.map((i) => ({ item_id: i.item_id, institution: i.institution, accounts: i.accounts || [], error: i.error || null })),
+        },
+        today: today(),
+      });
+    }
+
+    if (p === "/settings" && req.method === "POST") {
+      const s = await settings(env);
+      if (body.plaid) {
+        s.plaid = s.plaid || {};
+        if (body.plaid.client_id) s.plaid.client_id = String(body.plaid.client_id).trim();
+        if (body.plaid.secret) s.plaid.secret = String(body.plaid.secret).trim();
+        if (body.plaid.env) s.plaid.env = body.plaid.env === "production" ? "production" : "sandbox";
+      }
+      if (Array.isArray(body.tags)) s.tags = body.tags.filter((t) => t && t.id).map((t) => ({ id: String(t.id).slice(0, 40), color: t.color || "#7D8597", kind: t.kind || undefined }));
+      if (Array.isArray(body.rules)) s.rules = body.rules.filter((r) => r && (r.match || r.amount) && r.tag).map((r) => ({ match: r.match ? String(r.match).slice(0, 60) : undefined, amount: r.amount ? Number(r.amount) : undefined, tag: r.tag, client: r.client || undefined, dir: r.dir || undefined }));
+      if (Array.isArray(body.clients)) s.clients = body.clients.map(String).filter(Boolean);
+      if (body.bankFrom && /^\d{4}-\d{2}-\d{2}$/.test(body.bankFrom)) s.bankFrom = body.bankFrom;
+      if (body.email !== undefined) s.email = String(body.email).trim();
+      if (body.resendKey) s.resendKey = String(body.resendKey).trim();
+      if (body.emailFrom !== undefined) s.emailFrom = String(body.emailFrom).trim();
+      await putJ(env, "settings", s);
+      return json(req, { settings: publicSettings(s) });
+    }
+
+    if (p === "/telegram" && req.method === "POST") {
+      const s = await settings(env);
+      if (body.unlink) {
+        if (s.telegram) { delete s.telegram.chat_id; s.telegram.code = b64url(rnd(9)); }
+        await putJ(env, "settings", s);
+        return json(req, { settings: publicSettings(s) });
+      }
+      if (body.test) {
+        await tg(s, "sendMessage", { chat_id: s.telegram.chat_id, parse_mode: "HTML", text: "🦁 <b>Prueba de Lion Cuentas.</b> Si ves esto, todo funciona." });
+        return json(req, { ok: true });
+      }
+      const token = String(body.token || "").trim();
+      if (!/^\d+:[\w-]{20,}$/.test(token)) return fail(req, 400, "bad_token", "Ese token no parece de @BotFather");
+      const tmp = { telegram: { token } };
+      const me = await tg(tmp, "getMe", {});
+      const secret = b64url(rnd(18));
+      await tg(tmp, "setWebhook", { url: url.origin + "/tg", secret_token: secret, allowed_updates: ["message", "callback_query"] });
+      await tg(tmp, "setMyCommands", { commands: [
+        { command: "semana", description: "Cómo va la semana" },
+        { command: "mes", description: "Cómo va el mes" },
+        { command: "saldo", description: "Saldo del banco" },
+        { command: "pendientes", description: "Gastos sin explicar" },
+        { command: "gasto", description: "Anotar un gasto: /gasto 25 comida" },
+        { command: "ingreso", description: "Anotar un pago: /ingreso 790 gaby" },
+      ] });
+      s.telegram = { token, bot: me.username, secret, code: b64url(rnd(9)) };
+      await putJ(env, "settings", s);
+      return json(req, { settings: publicSettings(s) });
+    }
+
+    if (p === "/password" && req.method === "POST") {
+      if (!body.password || body.password.length < 8) return fail(req, 400, "weak", "Mínimo 8 caracteres");
+      const salt = rnd();
+      const auth = { salt: b64(salt), hash: await pbkdf2(body.password, salt), key: b64(rnd(32)) };
+      await putJ(env, "auth", auth);
+      return json(req, { token: await makeToken(auth) });
+    }
+
+    if (p === "/plaid/link-token" && req.method === "POST") {
+      const s = await settings(env);
+      if (!s.hookKey) { s.hookKey = b64url(rnd(18)); await putJ(env, "settings", s); }
+      const r = await plaid(s, "/link/token/create", {
+        webhook: url.origin + "/plaid-hook/" + s.hookKey,
+        client_name: "Lion Systems",
+        user: { client_user_id: "lion-owner" },
+        products: ["transactions"],
+        transactions: { days_requested: 730 },
+        country_codes: ["US"],
+        language: "es",
+        redirect_uri: body.redirect_uri || undefined,
+      });
+      return json(req, { link_token: r.link_token });
+    }
+
+    if (p === "/plaid/exchange" && req.method === "POST") {
+      const s = await settings(env);
+      const r = await plaid(s, "/item/public_token/exchange", { public_token: body.public_token });
+      const store = await getJ(env, "plaid", { items: [] });
+      store.items = store.items.filter((i) => i.item_id !== r.item_id);
+      store.items.push({ item_id: r.item_id, access_token: r.access_token, cursor: null, institution: (body.institution && body.institution.name) || "Banco" });
+      await putJ(env, "plaid", store);
+      const res = await syncAll(env);
+      return json(req, { ok: true, sync: res });
+    }
+
+    if (p === "/plaid/remove" && req.method === "POST") {
+      const s = await settings(env);
+      const store = await getJ(env, "plaid", { items: [] });
+      const it = store.items.find((i) => i.item_id === body.item_id);
+      if (it) { try { await plaid(s, "/item/remove", { access_token: it.access_token }); } catch (e) {} }
+      store.items = store.items.filter((i) => i.item_id !== body.item_id);
+      await putJ(env, "plaid", store);
+      return json(req, { ok: true });
+    }
+
+    if (p === "/sync" && req.method === "POST") return json(req, { ok: true, sync: await syncAll(env) });
+
+    if (p === "/tx" && req.method === "POST") {
+      // crear o editar. Si learn=true y hay comercio, crea una regla para que la próxima vez se etiquete solo.
+      const txs = await getJ(env, "tx", []);
+      const s = await settings(env);
+      const items = Array.isArray(body.items) ? body.items : [body];
+      let learned = null;
+      for (const it of items) {
+        if (it.id) {
+          const t = txs.find((x) => x.id === it.id);
+          if (!t) continue;
+          for (const k of ["tag", "client", "note", "orders", "sales", "date", "name", "amount"]) if (it[k] !== undefined) t[k] = k === "amount" || k === "orders" || k === "sales" ? Number(it[k]) : it[k];
+          if (it.tag !== undefined) { t.manualTag = true; delete t.auto; }
+          if (body.learn && it.tag && (t.merchant || t.name)) {
+            const m = (t.merchant || t.name).toLowerCase().replace(/[#*0-9]+/g, " ").replace(/\s+/g, " ").trim().split(" ").slice(0, 3).join(" ");
+            if (m.length >= 3 && !s.rules.some((r) => r.match === m)) {
+              s.rules.unshift({ match: m, tag: it.tag, client: it.client || undefined, dir: t.amount >= 0 ? "in" : "out" });
+              learned = m;
+            }
+            // aplica a los demás iguales que no se tocaron a mano
+            for (const o of txs) if (!o.manualTag && ((o.merchant || "") + " " + o.name).toLowerCase().includes(m)) { o.tag = it.tag; if (it.client) o.client = it.client; o.auto = "regla"; }
+          }
+        } else {
+          const t = {
+            id: "m_" + b64url(rnd(9)),
+            date: it.date || today(),
+            amount: r2(Number(it.amount) || 0),
+            name: String(it.name || "").slice(0, 120),
+            merchant: "",
+            tag: it.tag || (Number(it.amount) >= 0 ? "Ingresos" : "Otros"),
+            client: it.client || undefined,
+            orders: it.orders ? Number(it.orders) : undefined,
+            sales: it.sales ? Number(it.sales) : undefined,
+            note: it.note || undefined,
+            source: "manual",
+            manualTag: true,
+          };
+          txs.push(t);
+        }
+      }
+      txs.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+      await putJ(env, "tx", txs);
+      if (learned) await putJ(env, "settings", s);
+      return json(req, { ok: true, learned, tx: txs });
+    }
+
+    if (p === "/tx/delete" && req.method === "POST") {
+      let txs = await getJ(env, "tx", []);
+      txs = txs.filter((t) => t.id !== body.id);
+      await putJ(env, "tx", txs);
+      return json(req, { ok: true });
+    }
+
+    if (p === "/retag" && req.method === "POST") {
+      const s = await settings(env);
+      const txs = await getJ(env, "tx", []);
+      let n = 0;
+      for (const t of txs) if (!t.manualTag) { autoTag(t, s); n++; }
+      await putJ(env, "tx", txs);
+      return json(req, { ok: true, n });
+    }
+
+    if (p === "/report" && req.method === "POST") {
+      const rep = await buildReport(env, body.kind === "month" ? "month" : "week", body.date);
+      return json(req, { report: rep });
+    }
+
+    if (p === "/import" && req.method === "POST") {
+      // importa movimientos (por ejemplo, el libro anterior). Reemplaza los manuales con el mismo id.
+      const txs = await getJ(env, "tx", []);
+      const ids = new Set(txs.map((t) => t.id));
+      let n = 0;
+      for (const it of body.items || []) {
+        const id = it.id || "m_" + b64url(rnd(9));
+        if (ids.has(id)) continue;
+        txs.push(Object.assign({ source: "manual", manualTag: true }, it, { id, amount: r2(Number(it.amount) || 0) }));
+        n++;
+      }
+      txs.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+      await putJ(env, "tx", txs);
+      return json(req, { ok: true, n });
+    }
+
+    return fail(req, 404, "not_found", "No existe");
+  } catch (e) {
+    return fail(req, e.code === "no_plaid" ? 400 : 500, e.code || "internal", e.message || "Error");
+  }
+}
+
+export default {
+  fetch: (req, env) => handle(req, env),
+  async scheduled(event, env, ctx) {
+    const d = today();
+    // Cada hora: revisa el banco (además Plaid avisa al instante por webhook)
+    try { await syncAll(env); } catch (e) {}
+    const hour = new Date(event.scheduledTime).getUTCHours();
+    // Domingo 23:00 UTC (6-7 p.m. Miami): reporte de la semana (lunes a domingo)
+    if (dow(d) === 0 && hour === 23) await buildReport(env, "week", d);
+    // Día 1 a las 12:00 UTC (7-8 a.m. Miami): cierre del mes anterior
+    if (d.endsWith("-01") && hour === 12) await buildReport(env, "month", addDays(d, -1));
+  },
+};
