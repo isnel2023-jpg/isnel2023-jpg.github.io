@@ -354,6 +354,7 @@
       : tgS && tgS.bot
       ? `<div class="stack"><p>Ya está el bot <b>@${esc(tgS.bot)}</b>. Falta que lo abras y le des <b>Iniciar</b>:</p>
          <a class="btn gold" style="text-align:center;text-decoration:none" href="${esc(tgS.link)}" target="_blank" rel="noopener">Abrir en Telegram</a>
+         ${tgS.code ? `<p class="muted">¿Te dice "Este bot es privado"? Escríbele al bot este código: <code style="user-select:all;font-size:1.1em">${esc(tgS.code)}</code></p>` : ""}
          <button class="link" id="tgRefresh">Ya le di Iniciar ↻</button></div>`
       : `<ol class="howto"><li>En Telegram abre <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> y escribe <code>/newbot</code>.</li><li>Ponle nombre (ej: Lion Cuentas) y un usuario que termine en <i>bot</i>.</li><li>Copia el token que te da y pégalo aquí.</li></ol>
          <form class="stack" id="tgForm"><input id="tgToken" placeholder="123456789:AA…" autocomplete="off"><button class="btn gold" type="submit">Conectar bot</button></form>`;
@@ -373,7 +374,8 @@
       (pl.configured
         ? `<div class="stack"><p class="muted">Llaves guardadas (${esc(pl.client_id)}) · modo <b>${pl.env === "production" ? "real" : "prueba"}</b></p>
            <button class="btn gold" id="plaidLink">${accs.length ? "Conectar otra cuenta" : "Conectar mi banco"}</button>
-           <button class="link" id="plaidEdit">Cambiar llaves</button></div>`
+           <button class="link" id="plaidEdit">Cambiar llaves</button>
+           ${accs.length && (D.tx.some((t) => t.source === "manual") || D.settings.bankFrom !== "2000-01-01") ? `<button class="btn" id="bankOnly">🏦 Usar solo el banco (borra lo anotado a mano y trae todo el historial)</button>` : ""}</div>`
         : "") +
       `<form class="stack" id="plaidForm" ${pl.configured ? "hidden" : ""}>
         <ol class="howto"><li>Crea cuenta gratis en <a href="https://dashboard.plaid.com/signup" target="_blank" rel="noopener">dashboard.plaid.com</a> y pide el plan <b>Trial</b> (gratis, hasta 10 bancos).</li><li>En <b>Developers → Keys</b> copia el <i>client_id</i> y el <i>secret</i> de Production.</li></ol>
@@ -529,6 +531,16 @@
     if (id === "tgRefresh") { await load(); renderSettings(); toast(D.settings.telegram && D.settings.telegram.linked ? "✅ Conectado" : "Todavía no veo el Iniciar"); }
     if (id === "plaidEdit") { $("#plaidForm").hidden = false; }
     if (id === "plaidLink") openPlaid();
+    if (id === "bankOnly") {
+      const b = e.target;
+      if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = "¿Seguro? Toca otra vez para borrar lo de a mano"; return; }
+      b.disabled = true; b.textContent = "Bajando el historial del banco…";
+      try {
+        const r = await call("/resync", { body: { dropManual: true } });
+        await load(); render();
+        toast(`🏦 Listo: borré ${r.dropped} anotados a mano y bajé ${r.sync.added + r.sync.modified} del banco`);
+      } catch (err) { toast(err.message); b.disabled = false; }
+    }
     if (id === "logout") logout();
   });
   $("#passForm").onsubmit = async (e) => {
