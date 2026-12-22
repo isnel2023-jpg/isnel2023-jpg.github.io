@@ -179,7 +179,7 @@ function publicSettings(s) {
     emailFeed: { ready: !!s.ingestKey, masks: s.accountMasks || [], last: s.lastEmail || null },
     email: s.email || "",
     emailReady: !!s.resendKey,
-    telegram: s.telegram ? { bot: s.telegram.bot || "", linked: !!s.telegram.chat_id, user: s.telegram.user || "", link: s.telegram.chat_id ? "" : `https://t.me/${s.telegram.bot}?start=${s.telegram.code}` } : null,
+    telegram: s.telegram ? { bot: s.telegram.bot || "", linked: !!s.telegram.chat_id, user: s.telegram.user || "", link: s.telegram.chat_id ? "" : `https://t.me/${s.telegram.bot}?start=${s.telegram.code}`, code: s.telegram.chat_id ? "" : s.telegram.code } : null,
     plaid: { configured: !!(p.client_id && p.secret), env: p.env || "sandbox", client_id: p.client_id ? p.client_id.slice(0, 6) + "…" : "" },
   };
 }
@@ -548,8 +548,10 @@ async function tgWebhook(req, env, u) {
   const text = m.text.trim();
 
   // Vincular: /start CODIGO (el código sale en el panel)
-  if (text.startsWith("/start")) {
-    const code = text.split(/\s+/)[1];
+  // También sirve escribirle el código solo (por si Telegram no lo manda con Iniciar)
+  const bareCode = !s.telegram.chat_id && s.telegram.code && same(text.replace(/^\/start\s*/, ""), s.telegram.code);
+  if (text.startsWith("/start") || bareCode) {
+    const code = bareCode ? s.telegram.code : text.split(/\s+/)[1];
     if (!s.telegram.chat_id && code && code === s.telegram.code) {
       s.telegram.chat_id = m.chat.id;
       s.telegram.user = (m.from && (m.from.first_name || m.from.username)) || "";
@@ -559,7 +561,7 @@ async function tgWebhook(req, env, u) {
         text: `🦁 <b>Lion Cuentas conectado.</b>\n\nTe aviso cada vez que entre o salga plata. Si no sé qué fue un gasto, te pregunto y tú lo marcas con un botón. Lo que se repite lo aprendo solo.\n\n<b>Comandos</b>\n/semana  cómo va la semana\n/mes  cómo va el mes\n/saldo  saldo del banco\n/pendientes  gastos sin explicar\n/gasto 25 comida almuerzo  anotar a mano\n/ingreso 790 gaby  anotar un pago`,
       });
     } else if (!chatOk(m.chat.id)) {
-      await tg(s, "sendMessage", { chat_id: m.chat.id, text: "Este bot es privado." });
+      await tg(s, "sendMessage", { chat_id: m.chat.id, text: s.telegram.chat_id ? "Este bot es privado." : "Hola 👋 Para conectarme, escríbeme aquí el código que sale en el panel (Ajustes → Telegram)." });
     }
     return new Response("ok");
   }
@@ -1005,6 +1007,26 @@ async function handle(req, env) {
     }
 
     if (p === "/sync" && req.method === "POST") return json(req, { ok: true, sync: await syncAll(env) });
+
+    // Usar solo lo que dice el banco: borra lo anotado a mano y vuelve a bajar todo el historial que dé Plaid.
+    if (p === "/resync" && req.method === "POST") {
+      const s = await settings(env);
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(body.from || "") ? body.from : "2000-01-01";
+      s.bankFrom = from;
+      await putJ(env, "settings", s);
+      let dropped = 0;
+      if (body.dropManual) {
+        const txs = await getJ(env, "tx", []);
+        const keep = txs.filter((t) => t.source !== "manual");
+        dropped = txs.length - keep.length;
+        await putJ(env, "tx", keep);
+      }
+      const store = await getJ(env, "plaid", { items: [] });
+      for (const it of store.items) it.cursor = null;
+      await putJ(env, "plaid", store);
+      const sync = await syncAll(env, { quiet: true });
+      return json(req, { ok: true, dropped, bankFrom: from, sync });
+    }
 
     if (p === "/tx" && req.method === "POST") {
       // crear o editar. Si learn=true y hay comercio, crea una regla para que la próxima vez se etiquete solo.
