@@ -13,7 +13,7 @@
 //              orders, sales, note, source:"plaid"|"manual", pending, account, pfc, logo}
 
 const TZ = "America/New_York"; // Miami
-const VERSION = 3;
+const VERSION = 4;
 
 const DEFAULT_TAGS = [
   { id: "Ingresos", color: "#34E3A0", kind: "in" },
@@ -162,12 +162,52 @@ function addDays(s, n) {
 const dow = (s) => new Date(s + "T12:00:00Z").getUTCDay(); // 0 = domingo
 
 // ---------------------------------------------------------------- ajustes
+// Etiquetas exactas (Isnel, 2026-12-21): cada trabajador y cada herramienta con su nombre.
+const SPECIFIC_TAGS = [
+  { id: "Salario Santi", color: "#FF6B8B", group: "Salarios" },
+  { id: "Salario Jacke", color: "#FF8FA3", group: "Salarios" },
+  { id: "Bono Jacke", color: "#FF9F68", group: "Bonos" },
+  { id: "Claude", color: "#D97757", group: "Herramientas" },
+  { id: "Higgsfield", color: "#8B7CFF", group: "Herramientas" },
+  { id: "Cloudflare", color: "#F6821F", group: "Herramientas" },
+  { id: "Neo", color: "#6EE7F9", group: "Herramientas" },
+  { id: "DigitalOcean", color: "#0080FF", group: "Herramientas" },
+  { id: "Cuota Best Buy", color: "#4CC9F0", group: "Cuotas" },
+  { id: "Ahorro", color: "#22C55E", kind: "skip" },
+];
+const SPECIFIC_RULES = { higgsfield: "Higgsfield", anthropic: "Claude", claude: "Claude", cloudflare: "Cloudflare", digitalocean: "DigitalOcean", "best buy": "Cuota Best Buy", santi: "Salario Santi", jacke: "Salario Jacke", jackeline: "Salario Jacke" };
+
 async function settings(env) {
   const s = await getJ(env, "settings", {});
-  if (!s.tags) s.tags = DEFAULT_TAGS;
-  if (!s.rules) s.rules = DEFAULT_RULES;
+  CUT = (s.cutoff && s.cutoff.date) || "";
+  if (!s.tags) s.tags = DEFAULT_TAGS.slice();
+  if (!s.rules) s.rules = DEFAULT_RULES.slice();
   if (!s.clients) s.clients = ["Gaby Flowers", "Ruiz Creations"];
+  // Corte (Isnel, 2026-12-21): del 1 nov al 20 dic la ganancia fue $2,001.51 y pasó a ahorro. Se cuenta de nuevo desde el 21 dic, con base de $800.
+  let dirty = false;
+  if (!s.cutoff) dirty = true;
+  if (!s.cutoff) s.cutoff = { date: "2026-12-21", from: "2026-11-01", profit: 2001.51, base: 800, note: "Ganancia del 1 nov al 20 dic, pasada a ahorro" };
+  CUT = s.cutoff.date || "";
+  if (!s.tagsV2) {
+    for (const t of SPECIFIC_TAGS) if (!s.tags.some((x) => x.id.toLowerCase() === t.id.toLowerCase())) s.tags.push(t);
+    for (const r of s.rules) if (r.match && SPECIFIC_RULES[r.match]) r.tag = SPECIFIC_RULES[r.match];
+    s.tagsV2 = true;
+    dirty = true;
+  }
+  if (dirty && s.auth === undefined) { try { await putJ(env, "settings", s); } catch (e) {} }
   return s;
+}
+// Crea una etiqueta nueva (o devuelve la que ya existe con ese nombre)
+const PALETTE = ["#34E3A0", "#FF6B8B", "#8B7CFF", "#FFC857", "#4CC9F0", "#F9844A", "#C77DFF", "#2EC4B6", "#FF5CDB", "#5B8CFF"];
+function ensureTag(s, name, extra) {
+  name = String(name || "").replace(/\s+/g, " ").trim().slice(0, 30);
+  if (!name) return null;
+  name = name[0].toUpperCase() + name.slice(1);
+  const found = s.tags.find((x) => x.id.toLowerCase() === name.toLowerCase());
+  if (found) return found;
+  const t = Object.assign({ id: name, color: PALETTE[s.tags.length % PALETTE.length] }, extra || {});
+  s.tags.push(t);
+  return t;
 }
 function publicSettings(s) {
   const p = s.plaid || {};
@@ -176,6 +216,7 @@ function publicSettings(s) {
     rules: s.rules,
     clients: s.clients,
     bankFrom: s.bankFrom || "2026-12-14",
+    cutoff: s.cutoff || null,
     emailFeed: { ready: !!s.ingestKey, masks: s.accountMasks || [], last: s.lastEmail || null },
     email: s.email || "",
     emailReady: !!s.resendKey,
@@ -276,7 +317,8 @@ async function syncAll(env, opts = {}) {
         const old = byId.get(n.id) || (n.pendingId && (byId.get(n.pendingId) || removedNow.get(n.pendingId)));
         if (n.pendingId && byId.has(n.pendingId)) { byId.delete(n.pendingId); removed++; }
         if (old) {
-          for (const k of ["tag", "client", "note", "orders", "sales", "manualTag", "auto", "notified", "asked"]) if (old[k] !== undefined) n[k] = old[k];
+          for (const k of ["tag", "client", "note", "orders", "sales", "manualTag", "auto", "notified", "asked", "splits"]) if (old[k] !== undefined) n[k] = old[k];
+          if (CUT && old.date < CUT && n.date >= CUT) n.date = old.date; // sigue en el periodo cerrado
           if (!old.manualTag) autoTag(n, s);
           modified++;
         } else {
@@ -305,7 +347,7 @@ async function syncAll(env, opts = {}) {
   if (fresh.length && s.telegram && s.telegram.chat_id) {
     const balance = store.items.flatMap((i) => i.accounts || []).reduce((a, x) => a + (x.available ?? x.current ?? 0), 0);
     for (const t of fresh) {
-      try { await tgAnnounce(env, s, t, balance); } catch (e) {}
+      try { await tgAnnounce(env, s, t, balance, txs); } catch (e) {}
     }
   }
   await putJ(env, "tx", txs);
@@ -373,7 +415,7 @@ async function ingestEmails(env, items) {
     fresh.push(t);
   }
   if (fresh.length && s.telegram && s.telegram.chat_id) {
-    for (const t of fresh) { try { await tgAnnounce(env, s, t, null); } catch (e) {} }
+    for (const t of fresh) { try { await tgAnnounce(env, s, t, null, txs); } catch (e) {} }
   }
   txs.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   await putJ(env, "tx", txs);
@@ -421,32 +463,47 @@ const tagEmoji = {
 };
 const em = (tag) => tagEmoji[tag] || "🏷";
 
-function tagKeyboard(s, t) {
-  const tags = s.tags.filter((x) => (t.amount >= 0 ? true : x.id !== "Ingresos"));
+function tagKeyboard(s, t, all, txs) {
+  const inc = t.amount >= 0;
+  let tags = s.tags.filter((x) => (inc ? x.id !== "Ingresos" && (x.kind === "skip" || x.kind === "in" || /ingreso|ahorro|transfer|otro/i.test(x.id)) : x.id !== "Ingresos" && x.kind !== "in"));
+  if (!all && !inc) {
+    // primero las que más se usan, para que el teclado sea corto
+    const use = {};
+    for (const o of txs || []) if (o.tag) use[o.tag] = (use[o.tag] || 0) + 1;
+    tags = tags.slice().sort((a, b) => (use[b.id] || 0) - (use[a.id] || 0)).slice(0, 9);
+  }
   const rows = [];
   for (let i = 0; i < tags.length; i += 3) {
     rows.push(tags.slice(i, i + 3).map((x) => ({ text: `${em(x.id)} ${x.id}`, callback_data: `t|${s.tags.indexOf(x)}|${t.id}`.slice(0, 64) })));
   }
-  if (t.amount >= 0) rows.unshift(s.clients.map((c, i) => ({ text: `💰 ${c}`, callback_data: `c|${i}|${t.id}`.slice(0, 64) })));
+  if (inc) {
+    const cl = s.clients.map((c, i) => ({ text: `💰 ${c}`, callback_data: `c|${i}|${t.id}`.slice(0, 64) }));
+    for (let i = cl.length - 1; i >= 0; i -= 2) rows.unshift(cl.slice(Math.max(0, i - 1), i + 1));
+    rows.push([{ text: "➕ Otro cliente", callback_data: `C|0|${t.id}`.slice(0, 64) }]);
+  } else {
+    const more = !all && s.tags.filter((x) => x.id !== "Ingresos" && x.kind !== "in").length > 9;
+    rows.push([].concat(more ? [{ text: "📋 Ver todas", callback_data: `m|0|${t.id}`.slice(0, 64) }] : [], [{ text: "➕ Etiqueta nueva", callback_data: `N|0|${t.id}`.slice(0, 64) }]));
+  }
   rows.push([{ text: "🚫 No es de Lion (ignorar)", callback_data: `x|0|${t.id}`.slice(0, 64) }]);
   return { inline_keyboard: rows };
 }
 
-async function tgAnnounce(env, s, t, balance) {
+async function tgAnnounce(env, s, t, balance, txsForKb) {
   const known = t.auto === "regla";
   const amt = money(Math.abs(t.amount));
   const saldo = balance ? `\n<i>Saldo: ${money(balance)}</i>` : "";
   const pend = t.pending ? " <i>(pendiente)</i>" : "";
   if (t.amount >= 0) {
-    if (known && t.client) {
-      await tg(s, "sendMessage", { _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML", text: `💰 <b>Entró ${amt}</b> de ${esc(t.client)}${pend}${saldo}` });
+    if (known && t.client && canLearn(t)) {
+      await tg(s, "sendMessage", { _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML", text: `💰 <b>Entró ${amt}</b> de ${esc(t.client)}${pend}${saldo}`,
+        reply_markup: { inline_keyboard: [[{ text: "✏️ No es de ahí, cambiar", callback_data: `e|0|${t.id}`.slice(0, 64) }]] } });
       t.notified = true;
       return;
     }
     const m = await tg(s, "sendMessage", {
       _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML",
       text: `💰 <b>Entraron ${amt}</b>${pend}\n${esc(who(t))}\n\n¿De quién es? Toca un botón o respóndeme este mensaje.${saldo}`,
-      reply_markup: tagKeyboard(s, t),
+      reply_markup: tagKeyboard(s, t, false, txsForKb),
     });
     await rememberAsk(env, m, t.id);
     t.asked = true;
@@ -465,7 +522,7 @@ async function tgAnnounce(env, s, t, balance) {
   const m = await tg(s, "sendMessage", {
     _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML",
     text: `❓ <b>¿Gastaste ${amt} en ${esc(who(t))}?</b>${pend}\n${t.date}${guess}\n\n¿De qué fue? Toca una etiqueta, o respóndeme este mensaje con lo que fue (ej: "comida del equipo").${saldo}`,
-    reply_markup: tagKeyboard(s, t),
+    reply_markup: tagKeyboard(s, t, false, txsForKb),
   });
   await rememberAsk(env, m, t.id);
   t.asked = true;
@@ -522,7 +579,27 @@ async function tgWebhook(req, env, u) {
     const t = txs.find((x) => x.id === txId) || txs.find((x) => x.pendingId === txId);
     if (!t) { await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Ya no encuentro ese movimiento" }); return new Response("ok"); }
     if (kind === "e") {
-      await tg(s, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: tagKeyboard(s, t) });
+      await tg(s, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: tagKeyboard(s, t, false, txs) });
+      await tg(s, "answerCallbackQuery", { callback_query_id: q.id });
+      return new Response("ok");
+    }
+    if (kind === "m") {
+      await tg(s, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: tagKeyboard(s, t, true, txs) });
+      await tg(s, "answerCallbackQuery", { callback_query_id: q.id });
+      return new Response("ok");
+    }
+    if (kind === "N" || kind === "C") {
+      const ask = await tg(s, "sendMessage", {
+        chat_id: q.message.chat.id, parse_mode: "HTML",
+        text: kind === "N"
+          ? `✍️ Escríbeme el nombre de la etiqueta nueva para <b>${esc(who(t))}</b> ${money(Math.abs(t.amount))}.
+Ej: <i>Salario Valerie</i>, <i>Canva</i>, <i>Gasolina</i>`
+          : `✍️ ¿De qué cliente son los <b>${money(Math.abs(t.amount))}</b>? Escríbeme el nombre.`,
+        reply_markup: { force_reply: true, input_field_placeholder: kind === "N" ? "Nombre de la etiqueta" : "Nombre del cliente" },
+      });
+      const asks = await getJ(env, "asks", {});
+      asks[`${q.message.chat.id}:${ask.message_id}`] = (kind === "N" ? "newtag:" : "newcli:") + t.id;
+      await putJ(env, "asks", asks);
       await tg(s, "answerCallbackQuery", { callback_query_id: q.id });
       return new Response("ok");
     }
@@ -616,12 +693,50 @@ async function tgWebhook(req, env, u) {
   // Respuesta a una pregunta: se guarda como nota y, si nombra una etiqueta, se etiqueta
   if (m.reply_to_message) {
     const asks = await getJ(env, "asks", {});
-    const txId = asks[`${m.chat.id}:${m.reply_to_message.message_id}`] || asks[m.reply_to_message.message_id];
+    let txId = asks[`${m.chat.id}:${m.reply_to_message.message_id}`] || asks[m.reply_to_message.message_id];
+    const mode = txId && /^new(tag|cli):/.test(txId) ? txId.slice(0, 6) : null;
+    if (mode) txId = txId.slice(7);
     const t = txId && (txs.find((x) => x.id === txId) || txs.find((x) => x.pendingId === txId));
+    if (t && mode) {
+      const name = text.replace(/\s+/g, " ").trim().slice(0, 30);
+      if (!name) return new Response("ok");
+      if (mode === "newtag") {
+        const tagObj = ensureTag(s, name, t.amount >= 0 ? { kind: "in" } : undefined);
+        applyTag(s, txs, t, tagObj.id);
+        await putJ(env, "settings", s);
+        await putJ(env, "tx", txs);
+        await say(`🏷 Etiqueta nueva <b>${esc(tagObj.id)}</b> creada.
+${em(tagObj.id)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</b> ${esc(who(t))} → <b>${esc(tagObj.id)}</b> ✅`);
+      } else {
+        const cname = name[0].toUpperCase() + name.slice(1);
+        if (!s.clients.some((c) => c.toLowerCase() === cname.toLowerCase())) s.clients.push(cname);
+        const real = s.clients.find((c) => c.toLowerCase() === cname.toLowerCase());
+        applyTag(s, txs, t, "Ingresos", real);
+        await putJ(env, "settings", s);
+        await putJ(env, "tx", txs);
+        await say(`💰 <b>+${money(Math.abs(t.amount))}</b> → <b>${esc(real)}</b> ✅ (cliente nuevo guardado)`);
+      }
+      return new Response("ok");
+    }
     if (t) {
+      // Dividir: "706 santi 300 jacke" -> Salario Santi $706 + Salario Jacke $300
+      const pieces = [...text.matchAll(/\$?\s*(\d+(?:[.,]\d{1,2})?)\s+([^\d$]+)/g)].map((x) => ({ amount: Number(x[1].replace(",", ".")), words: x[2].trim().toLowerCase() }));
+      if (pieces.length >= 2 && Math.abs(pieces.reduce((a, p) => a + p.amount, 0) - Math.abs(t.amount)) < 0.02) {
+        const sorted = s.tags.slice().sort((a, b) => b.id.length - a.id.length);
+        const sp = pieces.map((p) => {
+          const tagObj = sorted.find((x) => p.words.includes(x.id.toLowerCase())) || sorted.find((x) => x.id.toLowerCase().split(" ").some((w) => w.length > 3 && p.words.includes(w))) || ensureTag(s, p.words);
+          return { tag: tagObj.id, amount: r2(p.amount) };
+        });
+        t.splits = sp; t.tag = sp[0].tag; t.manualTag = true; t.note = text; delete t.auto; delete t.asked;
+        await putJ(env, "tx", txs);
+        await putJ(env, "settings", s);
+        await say(`✂️ Dividido: <b>${esc(who(t))}</b> ${money(Math.abs(t.amount))}\n` + sp.map((p) => `${em(p.tag)} ${esc(p.tag)}: <b>${money(p.amount)}</b>`).join("\n"));
+        return new Response("ok");
+      }
       t.note = text;
       const low = text.toLowerCase();
-      const tag = s.tags.find((x) => low.includes(x.id.toLowerCase()) || (WORDS[x.id] || []).some((w) => low.includes(w)));
+      const byName = s.tags.slice().sort((a, b) => b.id.length - a.id.length).find((x) => low.includes(x.id.toLowerCase()));
+      const tag = byName || s.tags.find((x) => (WORDS[x.id] || []).some((w) => low.includes(w)));
       const client = s.clients.find((c) => low.includes(c.toLowerCase().split(" ")[0]));
       let learned = null;
       if (client && t.amount >= 0) learned = applyTag(s, txs, t, "Ingresos", client);
@@ -631,7 +746,7 @@ async function tgWebhook(req, env, u) {
       if (tag || client) {
         await say(`📝 Anotado: <b>${esc(who(t))}</b> ${money(Math.abs(t.amount))} → <b>${esc(client || tag.id)}</b>\n<i>"${esc(text)}"</i>${learned ? "\n🧠 Desde ahora lo etiqueto solo." : ""}`);
       } else {
-        await say(`📝 Guardé la nota: <i>"${esc(text)}"</i>\n¿En qué etiqueta lo pongo?`, { reply_markup: tagKeyboard(s, t) });
+        await say(`📝 Guardé la nota: <i>"${esc(text)}"</i>\n¿En qué etiqueta lo pongo?`, { reply_markup: tagKeyboard(s, t, false, txs) });
       }
       return new Response("ok");
     }
@@ -655,11 +770,11 @@ async function tgWebhook(req, env, u) {
     return new Response("ok");
   }
   if (cmd === "/pendientes") {
-    const pend = txs.filter((t) => t.asked || (!t.manualTag && t.auto !== "regla" && t.source !== "manual")).slice(0, 8);
+    const pend = txs.filter((t) => (!CUT || t.date >= CUT) && (t.asked || (!t.manualTag && t.auto !== "regla" && t.source !== "manual"))).slice(0, 8);
     if (!pend.length) { await say("✅ No hay nada pendiente. Todo está etiquetado."); return new Response("ok"); }
     await say(`❓ Tengo <b>${pend.length}</b> sin explicar. Te los mando:`);
     for (const t of pend) {
-      const mm = await say(`❓ <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</b> ${esc(who(t))} · ${t.date}`, { reply_markup: tagKeyboard(s, t) });
+      const mm = await say(`❓ <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</b> ${esc(who(t))} · ${t.date}`, { reply_markup: tagKeyboard(s, t, false, txs) });
       await rememberAsk(env, mm, t.id, m.chat.id);
     }
     return new Response("ok");
@@ -675,7 +790,8 @@ async function tgWebhook(req, env, u) {
       t.tag = "Ingresos";
       t.client = s.clients.find((c) => low.includes(c.toLowerCase().split(" ")[0])) || undefined;
     } else {
-      const tag = s.tags.find((x) => low.includes(x.id.toLowerCase()) || (WORDS[x.id] || []).some((w) => low.includes(w)));
+      const byName = s.tags.slice().sort((a, b) => b.id.length - a.id.length).find((x) => low.includes(x.id.toLowerCase()));
+      const tag = byName || s.tags.find((x) => (WORDS[x.id] || []).some((w) => low.includes(w)));
       if (tag) t.tag = tag.id;
       else { autoTag(t, s); t.manualTag = true; }
     }
@@ -703,7 +819,8 @@ const WORDS = {
   Compras: ["ropa", "compra", "regalo", "tienda"],
   Servicios: ["internet", "luz", "agua", "teléfono", "telefono", "renta"],
   "Impuestos y banco": ["impuesto", "banco", "comisión", "comision", "fee"],
-  Transferencia: ["transferencia", "pasé a", "pase a", "ahorro", "mi cuenta"],
+  Transferencia: ["transferencia", "pasé a", "pase a", "mi cuenta"],
+  Ahorro: ["ahorro", "ahorros"],
 };
 
 // ---------------------------------------------------------------- reportes
@@ -712,8 +829,12 @@ function counts(t, tags) {
   return !(tg && tg.kind === "skip");
 }
 
+let CUT = ""; // fecha del corte; lo anterior ya está cerrado
+// Un movimiento dividido (ej. $1,006 = Salario Santi $706 + Salario Jacke $300) cuenta como varias partes.
+const parts = (t) => (Array.isArray(t.splits) && t.splits.length ? t.splits.map((p) => Object.assign({}, t, { tag: p.tag, amount: t.amount < 0 ? -Math.abs(p.amount) : Math.abs(p.amount), splits: undefined })) : [t]);
 function summarize(txs, tags, from, to) {
-  const inRange = txs.filter((t) => t.date >= from && t.date <= to && counts(t, tags));
+  if (CUT && from < CUT) from = CUT;
+  const inRange = txs.filter((t) => t.date >= from && t.date <= to).flatMap(parts).filter((t) => counts(t, tags));
   let inc = 0, out = 0;
   const byTag = {}, byClient = {};
   let orders = 0, sales = 0;
@@ -949,13 +1070,14 @@ async function handle(req, env) {
 
     if (p === "/settings" && req.method === "POST") {
       const s = await settings(env);
+      if (body.newTag && body.newTag.id) ensureTag(s, body.newTag.id, body.newTag.kind ? { kind: body.newTag.kind } : undefined);
       if (body.plaid) {
         s.plaid = s.plaid || {};
         if (body.plaid.client_id) s.plaid.client_id = String(body.plaid.client_id).trim();
         if (body.plaid.secret) s.plaid.secret = String(body.plaid.secret).trim();
         if (body.plaid.env) s.plaid.env = body.plaid.env === "production" ? "production" : "sandbox";
       }
-      if (Array.isArray(body.tags)) s.tags = body.tags.filter((t) => t && t.id).map((t) => ({ id: String(t.id).slice(0, 40), color: t.color || "#7D8597", kind: t.kind || undefined }));
+      if (Array.isArray(body.tags)) s.tags = body.tags.filter((t) => t && t.id).map((t) => ({ id: String(t.id).slice(0, 40), color: t.color || "#7D8597", kind: t.kind || undefined, group: t.group || undefined }));
       if (Array.isArray(body.rules)) s.rules = body.rules.filter((r) => r && (r.match || r.amount) && r.tag).map((r) => ({ match: r.match ? String(r.match).slice(0, 60) : undefined, amount: r.amount ? Number(r.amount) : undefined, tag: r.tag, client: r.client || undefined, dir: r.dir || undefined }));
       if (Array.isArray(body.clients)) s.clients = body.clients.map(String).filter(Boolean);
       if (body.bankFrom && /^\d{4}-\d{2}-\d{2}$/.test(body.bankFrom)) s.bankFrom = body.bankFrom;
@@ -1094,6 +1216,12 @@ async function handle(req, env) {
           if (!t) continue;
           for (const k of ["tag", "client", "note", "orders", "sales", "date", "name", "amount"]) if (it[k] !== undefined) t[k] = k === "amount" || k === "orders" || k === "sales" ? Number(it[k]) : it[k];
           if (it.tag !== undefined) { t.manualTag = true; delete t.auto; }
+          if (Array.isArray(it.splits)) {
+            const sp = it.splits.map((p) => ({ tag: String(p.tag || "").slice(0, 40), amount: r2(Math.abs(Number(p.amount) || 0)) })).filter((p) => p.tag && p.amount > 0);
+            if (sp.length >= 2 && Math.abs(sp.reduce((a, p) => a + p.amount, 0) - Math.abs(t.amount)) < 0.02) { t.splits = sp; t.tag = sp[0].tag; t.manualTag = true; delete t.auto; delete t.asked; }
+            else if (!sp.length) delete t.splits;
+            else return fail(req, 400, "split", "Las partes tienen que sumar " + money(Math.abs(t.amount)));
+          }
           if (body.learn && it.tag && (t.merchant || t.name) && canLearn(t)) {
             const m = (t.merchant || t.name).toLowerCase().replace(/[#*0-9]+/g, " ").replace(/\s+/g, " ").trim().split(" ").slice(0, 3).join(" ");
             if (m.length >= 3 && !s.rules.some((r) => r.match === m)) {

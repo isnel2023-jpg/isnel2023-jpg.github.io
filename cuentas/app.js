@@ -106,12 +106,16 @@
   }
   const color = (tag) => (D.tagMap[tag] && D.tagMap[tag].color) || "#7D8597";
   const skip = (t) => D.tagMap[t.tag] && D.tagMap[t.tag].kind === "skip";
-  const isPend = (t) => t.asked || (t.source !== "manual" && !t.manualTag && t.auto !== "regla");
+  const CUT = () => (D.settings.cutoff && D.settings.cutoff.date) || "";
+  const isPend = (t) => (!CUT() || t.date >= CUT()) && (t.asked || (t.source !== "manual" && !t.manualTag && t.auto !== "regla"));
+  // un movimiento dividido cuenta como varias partes
+  const parts = (t) => (Array.isArray(t.splits) && t.splits.length ? t.splits.map((p) => Object.assign({}, t, { tag: p.tag, amount: t.amount < 0 ? -Math.abs(p.amount) : Math.abs(p.amount) })) : [t]);
 
   function sum(from, to) {
     let inc = 0, out = 0;
     const tags = {}, clients = {};
-    for (const t of D.tx) {
+    if (CUT() && from < CUT()) from = CUT(); // lo anterior al corte ya está cerrado
+    for (const t of D.tx.flatMap(parts)) {
       if (t.date < from || t.date > to || skip(t)) continue;
       if (t.amount >= 0) { inc += t.amount; const c = t.client || "Otros ingresos"; clients[c] = (clients[c] || 0) + t.amount; }
       else { out -= t.amount; tags[t.tag || "Otros"] = (tags[t.tag || "Otros"] || 0) - t.amount; }
@@ -128,6 +132,7 @@
     $("#syncInfo").textContent = D.bank.items.length ? (ls ? "Banco revisado " + ago(ls) : "Banco conectado") : DEMO ? "Muestra" : "Sin banco conectado";
     ({ resumen: renderResumen, movs: renderMovs, etiquetas: renderTags, ordenes: renderClients, reportes: renderReports, ajustes: renderSettings })[st.tab]();
   }
+  function addD(s, n) { const d = new Date(s + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
   function ago(isoStr) {
     const m = Math.round((Date.now() - new Date(isoStr)) / 60000);
     if (m < 1) return "ahora";
@@ -149,6 +154,9 @@
   }
 
   function renderResumen() {
+    const co = D.settings.cutoff;
+    $("#cutoffCard").hidden = !co;
+    if (co) $("#cutoffCard").innerHTML = `<b>🔒 Cierre ${esc(co.from || "")} → ${esc(addD(co.date, -1))}</b>: ganancia <b style="color:var(--gold)">${money(co.profit)}</b>, pasada a ahorro. Desde el ${esc(co.date)} se cuenta de nuevo con base de ${money(co.base || 0)}.`;
     const r = range(st.per, st.off), p = range(st.per, st.off - 1);
     $("#perLabel").textContent = r.label;
     $("#nextP").disabled = st.off >= 0;
@@ -427,7 +435,10 @@
         ? D.settings.clients.map((c) => `<button data-set-client="${esc(c)}" style="--c:#34E3A0"><i></i>💰 ${esc(c)}</button>`).join("") + D.settings.tags.filter((x) => x.id !== "Ingresos").map((x) => `<button data-set="${esc(x.id)}" style="--c:${x.color}"><i></i>${esc(x.id)}</button>`).join("")
         : D.settings.tags.filter((x) => x.id !== "Ingresos").map((x) => `<button data-set="${esc(x.id)}" style="--c:${x.color}"><i></i>${EMO[x.id] || ""} ${esc(x.id)}</button>`).join("");
       const p2p = /\b(zelle|venmo|cash ?app|paypal|transfer|transferencia|wire|online payment|deposit|dep[oó]sito)\b/i.test(`${t.merchant || ""} ${t.name || ""}`);
-      pop.innerHTML = opts + (p2p
+      const tools = `<form class="pop-new" id="newTagForm"><input id="newTagName" placeholder="➕ Etiqueta nueva (ej: Salario Valerie)" maxlength="30" autocomplete="off"><button class="btn sm" type="submit">Crear</button></form>
+        ${t.amount < 0 ? `<button class="link" id="splitOpen" type="button">✂️ Dividir entre varias etiquetas</button>
+        <form id="splitForm" hidden><p class="muted" style="font-size:.78rem;margin:.2rem 0">Una línea por parte, ej: <i>706 Salario Santi</i></p><textarea id="splitText" rows="3" style="width:100%"></textarea><button class="btn sm" type="submit">Guardar división</button></form>` : ""}`;
+      pop.innerHTML = opts + tools + (p2p
         ? `<p class="muted" style="font-size:.78rem;margin:.4rem 0 0">Los Zelle y traslados se marcan uno por uno.</p><input type="checkbox" id="learn" hidden>`
         : `<label class="learn"><input type="checkbox" id="learn"> Etiquetar siempre así a “${esc((t.merchant || t.name).slice(0, 22))}”</label>`);
       pop.dataset.id = t.id;
@@ -532,6 +543,34 @@
       try { const r = await call("/settings", { body: { plaid: { client_id: $("#plId").value, secret: $("#plSecret").value, env: $("#plEnv").value } } }); D.settings = r.settings; D.tagMap = Object.fromEntries(D.settings.tags.map((t) => [t.id, t])); renderSettings(); toast("Llaves guardadas"); } catch (err) { toast(err.message); }
     }
   });
+  pop.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = pop.dataset.id;
+    const t = D.tx.find((x) => x.id === id);
+    try {
+      if (e.target.id === "newTagForm") {
+        const name = $("#newTagName").value.trim();
+        if (!name) return;
+        const r = await call("/settings", { body: { newTag: { id: name, kind: t && t.amount >= 0 ? "in" : undefined } } });
+        D.settings = r.settings; D.tagMap = Object.fromEntries(D.settings.tags.map((x) => [x.id, x]));
+        const real = D.settings.tags.find((x) => x.id.toLowerCase() === name.toLowerCase());
+        const r2 = await call("/tx", { body: { id, tag: real ? real.id : name } });
+        D.tx = r2.tx; pop.hidden = true; render(); toast(`🏷 Etiqueta ${real ? real.id : name} creada`);
+      }
+      if (e.target.id === "splitForm") {
+        const lines = $("#splitText").value.split(/\n|,|\+/).map((l) => l.trim()).filter(Boolean);
+        const splits = lines.map((l) => { const m = l.match(/\$?\s*(\d+(?:[.,]\d{1,2})?)\s+(.+)/); return m ? { amount: Number(m[1].replace(",", ".")), tag: m[2].trim() } : null; }).filter(Boolean);
+        for (const p of splits) {
+          const ex = D.settings.tags.find((x) => x.id.toLowerCase() === p.tag.toLowerCase());
+          if (ex) p.tag = ex.id;
+          else { const r = await call("/settings", { body: { newTag: { id: p.tag } } }); D.settings = r.settings; D.tagMap = Object.fromEntries(D.settings.tags.map((x) => [x.id, x])); p.tag = (D.settings.tags.find((x) => x.id.toLowerCase() === p.tag.toLowerCase()) || p).tag || p.tag; }
+        }
+        const r = await call("/tx", { body: { id, splits } });
+        D.tx = r.tx; pop.hidden = true; render(); toast("✂️ Dividido");
+      }
+    } catch (err) { toast(err.message); }
+  });
+  pop.addEventListener("click", (e) => { if (e.target.id === "splitOpen") { e.stopPropagation(); $("#splitForm").hidden = false; } });
   document.addEventListener("click", async (e) => {
     const id = e.target.id;
     if (id === "tgTest") { try { await call("/telegram", { body: { test: true } }); toast("Mira tu Telegram 👀"); } catch (err) { toast(err.message); } }
