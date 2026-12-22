@@ -13,7 +13,7 @@
 //              orders, sales, note, source:"plaid"|"manual", pending, account, pfc, logo}
 
 const TZ = "America/New_York"; // Miami
-const VERSION = 1;
+const VERSION = 2;
 
 const DEFAULT_TAGS = [
   { id: "Ingresos", color: "#34E3A0", kind: "in" },
@@ -82,20 +82,40 @@ const b64url = (buf) => b64(buf).replace(/\+/g, "-").replace(/\//g, "_").replace
 const rnd = (n = 16) => crypto.getRandomValues(new Uint8Array(n));
 const r2 = (n) => Math.round(n * 100) / 100;
 
+// Solo el panel de Lion (y pruebas en tu computador) puede hablar con este servidor desde un navegador.
+const ALLOWED_ORIGINS = ["https://lionsystemsgroup.com", "https://www.lionsystemsgroup.com", "https://isnel2023-jpg.github.io"];
 function cors(req) {
-  const o = req.headers.get("origin") || "*";
-  return {
-    "access-control-allow-origin": o,
+  const o = req.headers.get("origin") || "";
+  const ok = ALLOWED_ORIGINS.includes(o) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o);
+  const h = {
     "access-control-allow-headers": "authorization, content-type",
     "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
     "access-control-max-age": "86400",
     vary: "origin",
   };
+  if (ok) h["access-control-allow-origin"] = o;
+  return h;
 }
+const SEC_HEADERS = {
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer",
+  "strict-transport-security": "max-age=31536000; includeSubDomains",
+  "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+};
+// Compara claves sin dar pistas por el tiempo que tarda.
+function same(a, b) {
+  a = String(a || ""); b = String(b || "");
+  if (!a || !b || a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
 function json(req, body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: Object.assign({ "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }, cors(req)),
+    headers: Object.assign({ "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }, SEC_HEADERS, cors(req)),
   });
 }
 const fail = (req, status, code, message) => json(req, { error: { code, message } }, status);
@@ -117,7 +137,7 @@ async function hmac(keyB64, data) {
   return b64url(await crypto.subtle.sign("HMAC", k, enc.encode(data)));
 }
 async function makeToken(auth) {
-  const exp = Date.now() + 1000 * 60 * 60 * 24 * 30; // 30 días
+  const exp = Date.now() + 1000 * 60 * 60 * 24 * 14; // 14 días
   return exp + "." + (await hmac(auth.key, "s." + exp));
 }
 async function checkToken(env, req) {
@@ -127,7 +147,7 @@ async function checkToken(env, req) {
   if (!exp || !sig || Number(exp) < Date.now()) return false;
   const auth = await getJ(env, "auth", null);
   if (!auth) return false;
-  return (await hmac(auth.key, "s." + exp)) === sig;
+  return same(await hmac(auth.key, "s." + exp), sig);
 }
 
 // Fecha de hoy en Miami, "YYYY-MM-DD"
@@ -458,7 +478,7 @@ function applyTag(s, txs, t, tag, client) {
 async function tgWebhook(req, env, u) {
   const s = await settings(env);
   if (!s.telegram || !s.telegram.token) return new Response("no");
-  if (req.headers.get("x-telegram-bot-api-secret-token") !== s.telegram.secret) return new Response("no", { status: 403 });
+  if (!same(req.headers.get("x-telegram-bot-api-secret-token"), s.telegram.secret)) return new Response("no", { status: 403 });
   u = u || {};
   const chatOk = (id) => s.telegram.chat_id && String(id) === String(s.telegram.chat_id);
 
@@ -805,7 +825,7 @@ async function handle(req, env) {
   if (p.startsWith("/plaid-hook/") && req.method === "POST") {
     // Plaid avisa que hay movimientos nuevos: se sincroniza enseguida (la ruta lleva una clave secreta)
     const s = await settings(env);
-    if (!s.hookKey || p !== "/plaid-hook/" + s.hookKey) return new Response("no", { status: 403 });
+    if (!s.hookKey || !same(p.slice(12), s.hookKey)) return new Response("no", { status: 403 });
     const h = body;
     if (h && (h.webhook_code === "SYNC_UPDATES_AVAILABLE" || h.webhook_type === "TRANSACTIONS")) {
       try { await syncAll(env); } catch (e) {}
@@ -815,7 +835,7 @@ async function handle(req, env) {
 
   if (p.startsWith("/ingest/") && req.method === "POST") {
     const s = await settings(env);
-    if (!s.ingestKey || p !== "/ingest/" + s.ingestKey) return new Response("no", { status: 403 });
+    if (!s.ingestKey || !same(p.slice(8), s.ingestKey)) return new Response("no", { status: 403 });
     return json(req, await ingestEmails(env, Array.isArray(body.items) ? body.items : []));
   }
 
@@ -831,10 +851,36 @@ async function handle(req, env) {
   if (p === "/login" && req.method === "POST") {
     const auth = await getJ(env, "auth", null);
     if (!auth) return fail(req, 409, "setup", "Primero crea la contraseña");
+    // Candado contra quien intente adivinar la contraseña:
+    // 5 intentos malos desde una conexión = 15 min bloqueada; 20 en total en una hora = todo bloqueado 1 hora.
+    const ip = req.headers.get("cf-connecting-ip") || "?";
+    const now = Date.now();
+    const lock = await getJ(env, "lock", { ips: {}, all: [] });
+    lock.all = (lock.all || []).filter((t) => now - t < 3600e3);
+    const mine = ((lock.ips || {})[ip] || []).filter((t) => now - t < 900e3);
+    if (lock.all.length >= 20 || mine.length >= 5) {
+      return fail(req, 429, "locked", "Demasiados intentos. Espera un rato y vuelve a probar.");
+    }
     const salt = Uint8Array.from(atob(auth.salt), (c) => c.charCodeAt(0));
-    if ((await pbkdf2(body.password || "", salt)) !== auth.hash) {
-      await new Promise((r) => setTimeout(r, 600));
+    if (!same(await pbkdf2(String(body.password || "").slice(0, 200), salt), auth.hash)) {
+      mine.push(now); lock.all.push(now);
+      lock.ips = Object.fromEntries(Object.entries(lock.ips || {}).map(([k, v]) => [k, v.filter((t) => now - t < 900e3)]).filter(([, v]) => v.length));
+      lock.ips[ip] = mine;
+      await putJ(env, "lock", lock);
+      if (lock.all.length === 5 || lock.all.length === 20) {
+        const s = await settings(env);
+        if (s.telegram && s.telegram.chat_id) {
+          try { await tg(s, "sendMessage", { chat_id: s.telegram.chat_id, text: `🚨 Alguien puso mal la contraseña del panel ${lock.all.length} veces en la última hora.${lock.all.length >= 20 ? " Lo bloqueé por 1 hora." : ""} Si no fuiste tú, cambia la contraseña.` }); } catch (e) {}
+        }
+      }
+      await new Promise((r) => setTimeout(r, 800));
       return fail(req, 401, "bad_password", "Contraseña incorrecta");
+    }
+    if (mine.length) { delete lock.ips[ip]; await putJ(env, "lock", lock); }
+    const s = await settings(env);
+    if (s.telegram && s.telegram.chat_id) {
+      const where = [req.cf && req.cf.city, req.cf && req.cf.country].filter(Boolean).join(", ");
+      try { await tg(s, "sendMessage", { chat_id: s.telegram.chat_id, text: `🔐 Entraron al panel de cuentas${where ? " desde " + where : ""}. Si no fuiste tú, cambia la contraseña ya (Ajustes).` }); } catch (e) {}
     }
     return json(req, { token: await makeToken(auth) });
   }
@@ -914,7 +960,7 @@ async function handle(req, env) {
     }
 
     if (p === "/password" && req.method === "POST") {
-      if (!body.password || body.password.length < 8) return fail(req, 400, "weak", "Mínimo 8 caracteres");
+      if (!body.password || body.password.length < 10) return fail(req, 400, "weak", "Mínimo 10 caracteres");
       const salt = rnd();
       const auth = { salt: b64(salt), hash: await pbkdf2(body.password, salt), key: b64(rnd(32)) };
       await putJ(env, "auth", auth);

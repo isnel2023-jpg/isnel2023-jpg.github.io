@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Lion Cuentas</title>
 <meta name="robots" content="noindex,nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.plaid.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:; connect-src https://lion-cuentas.lionsystems.workers.dev https://*.plaid.com; frame-src https://cdn.plaid.com https://*.plaid.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#07060B">
 <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png?v=2">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=2">
@@ -200,7 +202,7 @@
           <div class="step-n">3</div>
           <h3>Contraseña</h3>
           <form id="passForm" class="stack">
-            <input type="password" id="newPass" placeholder="Nueva contraseña (mín. 8)" minlength="8" autocomplete="new-password">
+            <input type="password" id="newPass" placeholder="Nueva contraseña (mín. 10)" minlength="10" autocomplete="new-password">
             <button class="btn" type="submit">Cambiar</button>
           </form>
           <button class="link" id="logout">Cerrar sesión</button>
@@ -242,6 +244,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="config.js?v=1"></script>
-<script src="app.js?v=2"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>
