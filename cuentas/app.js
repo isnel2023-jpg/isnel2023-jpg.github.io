@@ -359,7 +359,7 @@
     $("#tgBody").innerHTML = tgS && tgS.linked
       ? `<div class="ok">✅ Conectado${tgS.user ? " con " + esc(tgS.user) : ""} · @${esc(tgS.bot)}</div>
          ${(tgS.people || []).map((n, i) => `<div class="acc"><span>👥 ${esc(n)} también recibe los avisos</span><button class="link" data-tgrm="${i}">Quitar</button></div>`).join("")}
-         ${tgS.invite ? `<div class="stack"><p><b>Agregar a otra persona</b> (ej. Valerie): que abra este link y le dé Iniciar, o que le escriba al bot este código. Sirve una sola vez y vence en 48 horas.</p>
+         ${tgS.invite ? `<div class="stack"><p><b>Agregar a otra persona</b> (ej. tu socia): que abra este link y le dé Iniciar, o que le escriba al bot este código. Sirve una sola vez y vence en 48 horas.</p>
            <a class="btn" style="text-align:center;text-decoration:none" href="${esc(tgS.invite.link)}" target="_blank" rel="noopener">Link de invitación</a>
            <code style="user-select:all;font-size:1.1em;text-align:center">${esc(tgS.invite.code)}</code>
            <button class="link" id="tgRefresh">Ya se conectó ↻</button></div>` : `<button class="link" id="tgInvite">Agregar a otra persona</button>`}
@@ -435,9 +435,9 @@
         ? D.settings.clients.map((c) => `<button data-set-client="${esc(c)}" style="--c:#34E3A0"><i></i>💰 ${esc(c)}</button>`).join("") + D.settings.tags.filter((x) => x.id !== "Ingresos").map((x) => `<button data-set="${esc(x.id)}" style="--c:${x.color}"><i></i>${esc(x.id)}</button>`).join("")
         : D.settings.tags.filter((x) => x.id !== "Ingresos").map((x) => `<button data-set="${esc(x.id)}" style="--c:${x.color}"><i></i>${EMO[x.id] || ""} ${esc(x.id)}</button>`).join("");
       const p2p = /\b(zelle|venmo|cash ?app|paypal|transfer|transferencia|wire|online payment|deposit|dep[oó]sito)\b/i.test(`${t.merchant || ""} ${t.name || ""}`);
-      const tools = `<form class="pop-new" id="newTagForm"><input id="newTagName" placeholder="➕ Etiqueta nueva (ej: Salario Valerie)" maxlength="30" autocomplete="off"><button class="btn sm" type="submit">Crear</button></form>
+      const tools = `<form class="pop-new" id="newTagForm"><input id="newTagName" placeholder="➕ Etiqueta nueva (ej: Salario Ana)" maxlength="30" autocomplete="off"><button class="btn sm" type="submit">Crear</button></form>
         ${t.amount < 0 ? `<button class="link" id="splitOpen" type="button">✂️ Dividir entre varias etiquetas</button>
-        <form id="splitForm" hidden><p class="muted" style="font-size:.78rem;margin:.2rem 0">Una línea por parte, ej: <i>706 Salario Santi</i></p><textarea id="splitText" rows="3" style="width:100%"></textarea><button class="btn sm" type="submit">Guardar división</button></form>` : ""}`;
+        <form id="splitForm" hidden><p class="muted" style="font-size:.78rem;margin:.2rem 0">Una línea por parte, ej: <i>500 Salario Ana</i></p><textarea id="splitText" rows="3" style="width:100%"></textarea><button class="btn sm" type="submit">Guardar división</button></form>` : ""}`;
       pop.innerHTML = opts + tools + (p2p
         ? `<p class="muted" style="font-size:.78rem;margin:.4rem 0 0">Los Zelle y traslados se marcan uno por uno.</p><input type="checkbox" id="learn" hidden>`
         : `<label class="learn"><input type="checkbox" id="learn"> Etiquetar siempre así a “${esc((t.merchant || t.name).slice(0, 22))}”</label>`);
@@ -665,20 +665,20 @@ function instalar() {
     const push = (date, amount, name, tag, extra) => tx.push(Object.assign({ id: "d" + n++, date, amount, name, merchant: name, tag, source: "plaid", auto: "regla" }, extra || {}));
     for (let w = 0; w < 14; w++) {
       const sat = add(t0, -((dow(t0) + 1) % 7) - w * 7);
-      push(sat, 600 + Math.round(Math.random() * 450), "Zelle de Gaby Flowers", "Ingresos", { client: "Gaby Flowers", orders: 40 + Math.round(Math.random() * 25), sales: 5200 });
-      push(add(sat, -1), 450 + Math.round(Math.random() * 400), "Zelle de Ruiz Creations", "Ingresos", { client: "Ruiz Creations", orders: 25 + Math.round(Math.random() * 20), sales: 3900 });
+      push(sat, 600 + Math.round(Math.random() * 450), "Zelle de Floristería Sol", "Ingresos", { client: "Floristería Sol", orders: 40 + Math.round(Math.random() * 25), sales: 5200 });
+      push(add(sat, -1), 450 + Math.round(Math.random() * 400), "Zelle de Floristería Luna", "Ingresos", { client: "Floristería Luna", orders: 25 + Math.round(Math.random() * 20), sales: 3900 });
       push(add(sat, -3), -(25 + Math.round(Math.random() * 60)), "Chipotle", "Comida");
       if (w % 2 === 0) push(add(sat, -4), -(40 + Math.round(Math.random() * 40)), "Shell", "Carro");
     }
     for (let m = 0; m < 4; m++) {
       const d = add(t0.slice(0, 8) + "01", -m * 30);
       const ym = d.slice(0, 8);
-      push(ym + "01", -706, "Zelle a Santi", "Salarios");
-      push(ym + "01", -300, "Zelle a Jackeline", "Salarios");
+      push(ym + "01", -650, "Zelle a Ana", "Salarios");
+      push(ym + "01", -320, "Zelle a Luis", "Salarios");
       push(ym + "03", -100, "Anthropic Claude", "Herramientas");
       push(ym + "05", -250, "Higgsfield AI", "Herramientas");
-      push(ym + "13", -880, "Toyota Financial", "Carro");
-      push(ym + "09", -180, "Best Buy cuota", "Cuotas");
+      push(ym + "13", -540, "Pago del carro", "Carro");
+      push(ym + "09", -120, "Cuota equipo", "Cuotas");
       push(ym + "11", -20, "DigitalOcean", "Herramientas");
       if (m < 2) push(ym + "15", -150, "Meta Ads", "Publicidad");
     }
@@ -686,10 +686,10 @@ function instalar() {
     push(t0, -23.9, "Uber Eats", "Comida", { auto: "plaid", asked: true, pending: true });
     tx.sort((a, b) => (a.date < b.date ? 1 : -1));
     const tags = [["Ingresos", "#34E3A0", "in"], ["Salarios", "#FF6B8B"], ["Bonos", "#FF9F68"], ["Herramientas", "#8B7CFF"], ["Publicidad", "#FF5CDB"], ["Carro", "#FFC857"], ["Cuotas", "#4CC9F0"], ["Equipos", "#5B8CFF"], ["Comida", "#F9844A"], ["Compras", "#C77DFF"], ["Servicios", "#2EC4B6"], ["Impuestos y banco", "#A3A3A3"], ["Otros", "#7D8597"], ["Transferencia", "#4A4E69", "skip"]].map(([id, color, kind]) => ({ id, color, kind }));
-    const rules = [{ match: "gaby", tag: "Ingresos", client: "Gaby Flowers" }, { match: "ruiz", tag: "Ingresos", client: "Ruiz Creations" }, { match: "higgsfield", tag: "Herramientas" }, { match: "claude", tag: "Herramientas" }, { amount: 880, tag: "Carro" }, { match: "santi", tag: "Salarios" }, { match: "best buy", tag: "Cuotas" }, { match: "digitalocean", tag: "Herramientas" }];
+    const rules = [{ match: "sol", tag: "Ingresos", client: "Floristería Sol" }, { match: "luna", tag: "Ingresos", client: "Floristería Luna" }, { match: "higgsfield", tag: "Herramientas" }, { match: "claude", tag: "Herramientas" }, { amount: 880, tag: "Carro" }, { match: "santi", tag: "Salarios" }, { match: "best buy", tag: "Cuotas" }, { match: "digitalocean", tag: "Herramientas" }];
     return {
       today: t0, tx, reports: [],
-      settings: { tags, rules, clients: ["Gaby Flowers", "Ruiz Creations"], telegram: { bot: "LionCuentasBot", linked: true, user: "Isnel" }, plaid: { configured: true, env: "production", client_id: "64f2a1…" } },
+      settings: { tags, rules, clients: ["Floristería Sol", "Floristería Luna"], telegram: { bot: "LionCuentasBot", linked: true, user: "Isnel" }, plaid: { configured: true, env: "production", client_id: "64f2a1…" } },
       bank: { lastSync: new Date(Date.now() - 12 * 60000).toISOString(), items: [{ institution: "Chase", accounts: [{ name: "Lion Systems Checking", mask: "4421", current: 3184.62 }] }] },
     };
   }
@@ -702,7 +702,7 @@ function instalar() {
         D = demo; D.tagMap = Object.fromEntries(demo.settings.tags.map((t) => [t.id, t]));
         const c = sum(from, to);
         return { kind, title, from, to, cur: { income: c.inc, expenses: c.out, net: c.net, byTag: c.tags.map(([tag, total]) => ({ tag, total })) },
-          text: `Entraron ${money(c.inc)} (Gaby Flowers y Ruiz Creations). Lo que más pesó fue ${c.tags[0] ? c.tags[0][0] : "—"}. Quedó una ganancia de ${money(c.net)}.` };
+          text: `Entraron ${money(c.inc)} (Floristería Sol y Floristería Luna). Lo que más pesó fue ${c.tags[0] ? c.tags[0][0] : "—"}. Quedó una ganancia de ${money(c.net)}.` };
       };
       const w = range("week", -1), m = range("month", -1);
       demo.reports = [mk("week", w.from, w.to, `Semana del ${w.label}`), mk("month", m.from, m.to, `Cierre de ${m.label}`)];

@@ -34,8 +34,6 @@ const DEFAULT_TAGS = [
 
 // Reglas: si el texto del movimiento contiene `match`, se le pone la etiqueta (y cliente).
 const DEFAULT_RULES = [
-  { match: "gaby", tag: "Ingresos", client: "Gaby Flowers", dir: "in" },
-  { match: "ruiz", tag: "Ingresos", client: "Ruiz Creations", dir: "in" },
   { match: "higgsfield", tag: "Herramientas" },
   { match: "anthropic", tag: "Herramientas" },
   { match: "claude", tag: "Herramientas" },
@@ -48,11 +46,6 @@ const DEFAULT_RULES = [
   { match: "twilio", tag: "Herramientas" },
   { match: "facebk", tag: "Publicidad" },
   { match: "meta ads", tag: "Publicidad" },
-  { match: "best buy", amount: 180, tag: "Cuotas", dir: "out" },
-  { amount: 880, tag: "Carro", dir: "out", label: "Cuota del carro ($880)" },
-  { match: "santi", tag: "Salarios", dir: "out" },
-  { match: "jacke", tag: "Salarios", dir: "out" },
-  { match: "jackeline", tag: "Salarios", dir: "out" },
 ];
 
 // Categorías de Plaid -> etiqueta de Lion (cuando ninguna regla aplica)
@@ -162,32 +155,23 @@ function addDays(s, n) {
 const dow = (s) => new Date(s + "T12:00:00Z").getUTCDay(); // 0 = domingo
 
 // ---------------------------------------------------------------- ajustes
-// Etiquetas exactas (Isnel, 2026-12-21): cada trabajador y cada herramienta con su nombre.
+// Etiquetas exactas: cada herramienta con su nombre (las de personas se crean desde el panel o Telegram).
 const SPECIFIC_TAGS = [
-  { id: "Salario Santi", color: "#FF6B8B", group: "Salarios" },
-  { id: "Salario Jacke", color: "#FF8FA3", group: "Salarios" },
-  { id: "Bono Jacke", color: "#FF9F68", group: "Bonos" },
   { id: "Claude", color: "#D97757", group: "Herramientas" },
   { id: "Higgsfield", color: "#8B7CFF", group: "Herramientas" },
   { id: "Cloudflare", color: "#F6821F", group: "Herramientas" },
-  { id: "Neo", color: "#6EE7F9", group: "Herramientas" },
   { id: "DigitalOcean", color: "#0080FF", group: "Herramientas" },
-  { id: "Cuota Best Buy", color: "#4CC9F0", group: "Cuotas" },
   { id: "Ahorro", color: "#22C55E", kind: "skip" },
 ];
-const SPECIFIC_RULES = { higgsfield: "Higgsfield", anthropic: "Claude", claude: "Claude", cloudflare: "Cloudflare", digitalocean: "DigitalOcean", "best buy": "Cuota Best Buy", santi: "Salario Santi", jacke: "Salario Jacke", jackeline: "Salario Jacke" };
+const SPECIFIC_RULES = { higgsfield: "Higgsfield", anthropic: "Claude", claude: "Claude", cloudflare: "Cloudflare", digitalocean: "DigitalOcean" };
 
 async function settings(env) {
   const s = await getJ(env, "settings", {});
   CUT = (s.cutoff && s.cutoff.date) || "";
+  let dirty = false;
   if (!s.tags) s.tags = DEFAULT_TAGS.slice();
   if (!s.rules) s.rules = DEFAULT_RULES.slice();
-  if (!s.clients) s.clients = ["Gaby Flowers", "Ruiz Creations"];
-  // Corte (Isnel, 2026-12-21): del 1 nov al 20 dic la ganancia fue $2,001.51 y pasó a ahorro. Se cuenta de nuevo desde el 21 dic, con base de $800.
-  let dirty = false;
-  if (!s.cutoff) dirty = true;
-  if (!s.cutoff) s.cutoff = { date: "2026-12-21", from: "2026-11-01", profit: 2001.51, base: 800, note: "Ganancia del 1 nov al 20 dic, pasada a ahorro" };
-  CUT = s.cutoff.date || "";
+  if (!s.clients) s.clients = [];
   if (!s.tagsV2) {
     for (const t of SPECIFIC_TAGS) if (!s.tags.some((x) => x.id.toLowerCase() === t.id.toLowerCase())) s.tags.push(t);
     for (const r of s.rules) if (r.match && SPECIFIC_RULES[r.match]) r.tag = SPECIFIC_RULES[r.match];
@@ -202,7 +186,7 @@ const PALETTE = ["#34E3A0", "#FF6B8B", "#8B7CFF", "#FFC857", "#4CC9F0", "#F9844A
 function ensureTag(s, name, extra) {
   name = String(name || "").replace(/\s+/g, " ").trim().slice(0, 30);
   if (!name) return null;
-  name = name[0].toUpperCase() + name.slice(1);
+  name = name.split(" ").map((w) => (w.length > 2 ? w[0].toUpperCase() + w.slice(1) : w)).join(" ");
   const found = s.tags.find((x) => x.id.toLowerCase() === name.toLowerCase());
   if (found) return found;
   const t = Object.assign({ id: name, color: PALETTE[s.tags.length % PALETTE.length] }, extra || {});
@@ -426,7 +410,7 @@ async function ingestEmails(env, items) {
 
 // ---------------------------------------------------------------- Telegram
 // Bot gratis: avisa cada movimiento, pregunta los desconocidos con botones y aprende.
-// Avisos para todos: el dueño y las personas que agregó (ej. Valerie). body._all = true
+// Avisos para todos: el dueño y las personas que agregó (ej. tu socia). body._all = true
 async function tg(s, method, body) {
   if (body && body._all) {
     const b = Object.assign({}, body); delete b._all;
@@ -456,7 +440,17 @@ async function tg1(s, method, body) {
   return data.result;
 }
 const esc = (x) => String(x == null ? "" : x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const who = (t) => t.merchant || t.name || "algo";
+// Para Zelle y traslados se muestra con quién fue (el nombre viene en el texto del banco)
+const who = (t) => {
+  const name = t.name || "";
+  if (P2P.test(`${t.merchant || ""} ${name}`)) {
+    const m = name.match(/(?:to|from|de|a|para)\s+(.+?)(?:\s+(?:conf#?|ref|id|on|el)\b|\s+\d{4,}|$)/i);
+    const kind = /zelle/i.test(name + (t.merchant || "")) ? "Zelle" : "Traslado";
+    if (m && m[1]) return `${kind} ${t.amount >= 0 ? "de" : "a"} ${m[1].trim()}`.slice(0, 60);
+    return name.slice(0, 60) || kind;
+  }
+  return t.merchant || name || "algo";
+};
 const tagEmoji = {
   Ingresos: "💰", Salarios: "👥", Bonos: "🎁", Herramientas: "🛠", Publicidad: "📣", Carro: "🚗", Cuotas: "💳",
   Equipos: "💻", Comida: "🍔", Compras: "🛍", Servicios: "🔌", "Impuestos y banco": "🏦", Otros: "📦", Transferencia: "🔁",
@@ -470,7 +464,8 @@ function tagKeyboard(s, t, all, txs) {
     // primero las que más se usan, para que el teclado sea corto
     const use = {};
     for (const o of txs || []) if (o.tag) use[o.tag] = (use[o.tag] || 0) + 1;
-    tags = tags.slice().sort((a, b) => (use[b.id] || 0) - (use[a.id] || 0)).slice(0, 9);
+    const generic = (x) => DEFAULT_TAGS.some((d) => d.id === x.id);
+    tags = tags.slice().sort((a, b) => (use[b.id] || 0) - (use[a.id] || 0) || (generic(a) - generic(b))).slice(0, 9);
   }
   const rows = [];
   for (let i = 0; i < tags.length; i += 3) {
@@ -509,7 +504,7 @@ async function tgAnnounce(env, s, t, balance, txsForKb) {
     t.asked = true;
     return;
   }
-  if (known) {
+  if (known && canLearn(t)) {
     await tg(s, "sendMessage", {
       _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML", disable_notification: true,
       text: `${em(t.tag)} <b>−${amt}</b> ${esc(who(t))} → <b>${esc(t.tag)}</b> ✅${pend}${saldo}`,
@@ -548,6 +543,7 @@ function applyTag(s, txs, t, tag, client) {
   t.tag = tag;
   if (client) t.client = client;
   t.manualTag = true;
+  delete t.splits;
   delete t.auto;
   delete t.asked;
   const key = merchantKey(t);
@@ -593,7 +589,7 @@ async function tgWebhook(req, env, u) {
         chat_id: q.message.chat.id, parse_mode: "HTML",
         text: kind === "N"
           ? `✍️ Escríbeme el nombre de la etiqueta nueva para <b>${esc(who(t))}</b> ${money(Math.abs(t.amount))}.
-Ej: <i>Salario Valerie</i>, <i>Canva</i>, <i>Gasolina</i>`
+Ej: <i>Salario Ana</i>, <i>Canva</i>, <i>Gasolina</i>`
           : `✍️ ¿De qué cliente son los <b>${money(Math.abs(t.amount))}</b>? Escríbeme el nombre.`,
         reply_markup: { force_reply: true, input_field_placeholder: kind === "N" ? "Nombre de la etiqueta" : "Nombre del cliente" },
       });
@@ -667,7 +663,7 @@ Ej: <i>Salario Valerie</i>, <i>Canva</i>, <i>Gasolina</i>`
   const isInvite = s.telegram.chat_id && s.telegram.invite && same(arg, s.telegram.invite) && !chatOk(m.chat.id)
     && Date.now() - (s.telegram.inviteAt || 0) < 48 * 3600e3 && (s.telegram.extra || []).length < 5;
   if (text.startsWith("/start") || isOwnerCode || isInvite) {
-    const welcome = `🦁 <b>Lion Cuentas conectado.</b>\n\nTe aviso cada vez que entre o salga plata. Si no sé qué fue un gasto, te pregunto y tú lo marcas con un botón. Lo que se repite lo aprendo solo.\n\n<b>Comandos</b>\n/semana  cómo va la semana\n/mes  cómo va el mes\n/saldo  saldo del banco\n/pendientes  gastos sin explicar\n/gasto 25 comida almuerzo  anotar a mano\n/ingreso 790 gaby  anotar un pago`;
+    const welcome = `🦁 <b>Lion Cuentas conectado.</b>\n\nTe aviso cada vez que entre o salga plata. Si no sé qué fue un gasto, te pregunto y tú lo marcas con un botón. Lo que se repite lo aprendo solo.\n\n<b>Comandos</b>\n/semana  cómo va la semana\n/mes  cómo va el mes\n/saldo  saldo del banco\n/pendientes  gastos sin explicar\n/gasto 25 comida almuerzo  anotar a mano\n/ingreso 500 cliente  anotar un pago`;
     const name = (m.from && (m.from.first_name || m.from.username)) || "";
     if (isOwnerCode) {
       s.telegram.chat_id = m.chat.id;
@@ -719,12 +715,15 @@ ${em(tagObj.id)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</
       return new Response("ok");
     }
     if (t) {
-      // Dividir: "706 santi 300 jacke" -> Salario Santi $706 + Salario Jacke $300
+      // Dividir: "<monto> <etiqueta> <monto> <etiqueta>" -> una parte por etiqueta
       const pieces = [...text.matchAll(/\$?\s*(\d+(?:[.,]\d{1,2})?)\s+([^\d$]+)/g)].map((x) => ({ amount: Number(x[1].replace(",", ".")), words: x[2].trim().toLowerCase() }));
       if (pieces.length >= 2 && Math.abs(pieces.reduce((a, p) => a + p.amount, 0) - Math.abs(t.amount)) < 0.02) {
         const sorted = s.tags.slice().sort((a, b) => b.id.length - a.id.length);
         const sp = pieces.map((p) => {
-          const tagObj = sorted.find((x) => p.words.includes(x.id.toLowerCase())) || sorted.find((x) => x.id.toLowerCase().split(" ").some((w) => w.length > 3 && p.words.includes(w))) || ensureTag(s, p.words);
+          const GENERIC = /^(salario|salarios|bono|bonos|pago|cuota|cuotas|herramienta|herramientas)$/;
+          const tagObj = sorted.find((x) => p.words.includes(x.id.toLowerCase()))
+            || sorted.find((x) => x.id.toLowerCase().split(" ").filter((w) => w.length > 3 && !GENERIC.test(w)).some((w) => p.words.split(/\s+/).includes(w)) && !p.words.split(/\s+/).some((w) => w.length > 3 && !GENERIC.test(w) && !x.id.toLowerCase().includes(w)))
+            || ensureTag(s, p.words);
           return { tag: tagObj.id, amount: r2(p.amount) };
         });
         t.splits = sp; t.tag = sp[0].tag; t.manualTag = true; t.note = text; delete t.auto; delete t.asked;
@@ -830,7 +829,7 @@ function counts(t, tags) {
 }
 
 let CUT = ""; // fecha del corte; lo anterior ya está cerrado
-// Un movimiento dividido (ej. $1,006 = Salario Santi $706 + Salario Jacke $300) cuenta como varias partes.
+// Un movimiento dividido entre varias etiquetas cuenta como varias partes.
 const parts = (t) => (Array.isArray(t.splits) && t.splits.length ? t.splits.map((p) => Object.assign({}, t, { tag: p.tag, amount: t.amount < 0 ? -Math.abs(p.amount) : Math.abs(p.amount), splits: undefined })) : [t]);
 function summarize(txs, tags, from, to) {
   if (CUT && from < CUT) from = CUT;
@@ -1070,6 +1069,12 @@ async function handle(req, env) {
 
     if (p === "/settings" && req.method === "POST") {
       const s = await settings(env);
+      if (body.cutoff !== undefined) {
+        const c = body.cutoff;
+        if (!c) delete s.cutoff;
+        else if (/^\d{4}-\d{2}-\d{2}$/.test(c.date || "")) s.cutoff = { date: c.date, from: /^\d{4}-\d{2}-\d{2}$/.test(c.from || "") ? c.from : "", profit: r2(Number(c.profit) || 0), base: r2(Number(c.base) || 0), note: String(c.note || "").slice(0, 120) };
+        CUT = (s.cutoff && s.cutoff.date) || "";
+      }
       if (body.newTag && body.newTag.id) ensureTag(s, body.newTag.id, body.newTag.kind ? { kind: body.newTag.kind } : undefined);
       if (body.plaid) {
         s.plaid = s.plaid || {};
@@ -1122,7 +1127,7 @@ async function handle(req, env) {
         { command: "saldo", description: "Saldo del banco" },
         { command: "pendientes", description: "Gastos sin explicar" },
         { command: "gasto", description: "Anotar un gasto: /gasto 25 comida" },
-        { command: "ingreso", description: "Anotar un pago: /ingreso 790 gaby" },
+        { command: "ingreso", description: "Anotar un pago: /ingreso 500 cliente" },
       ] });
       s.telegram = { token, bot: me.username, secret, code: b64url(rnd(9)) };
       await putJ(env, "settings", s);
@@ -1215,7 +1220,7 @@ async function handle(req, env) {
           const t = txs.find((x) => x.id === it.id);
           if (!t) continue;
           for (const k of ["tag", "client", "note", "orders", "sales", "date", "name", "amount"]) if (it[k] !== undefined) t[k] = k === "amount" || k === "orders" || k === "sales" ? Number(it[k]) : it[k];
-          if (it.tag !== undefined) { t.manualTag = true; delete t.auto; }
+          if (it.tag !== undefined) { t.manualTag = true; delete t.auto; if (!Array.isArray(it.splits)) delete t.splits; }
           if (Array.isArray(it.splits)) {
             const sp = it.splits.map((p) => ({ tag: String(p.tag || "").slice(0, 40), amount: r2(Math.abs(Number(p.amount) || 0)) })).filter((p) => p.tag && p.amount > 0);
             if (sp.length >= 2 && Math.abs(sp.reduce((a, p) => a + p.amount, 0) - Math.abs(t.amount)) < 0.02) { t.splits = sp; t.tag = sp[0].tag; t.manualTag = true; delete t.auto; delete t.asked; }
