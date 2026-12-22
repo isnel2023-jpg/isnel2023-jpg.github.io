@@ -296,7 +296,7 @@ async function syncAll(env, opts = {}) {
   txs = [...byId.values()].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   store.lastSync = new Date().toISOString();
   if (fresh.length && s.telegram && s.telegram.chat_id) {
-    const balance = store.items.flatMap((i) => i.accounts || []).reduce((a, x) => a + (x.current || 0), 0);
+    const balance = store.items.flatMap((i) => i.accounts || []).reduce((a, x) => a + (x.available ?? x.current ?? 0), 0);
     for (const t of fresh) {
       try { await tgAnnounce(env, s, t, balance); } catch (e) {}
     }
@@ -639,7 +639,7 @@ async function tgWebhook(req, env, u) {
     const store = await getJ(env, "plaid", { items: [] });
     const accs = store.items.flatMap((i) => i.accounts || []);
     if (!accs.length) { await say("Todavía no hay banco conectado."); return new Response("ok"); }
-    await say(accs.map((a) => `🏦 ${esc(a.name)} ••${esc(a.mask || "")}: <b>${money(a.current)}</b>`).join("\n"));
+    await say(accs.map((a) => `🏦 ${esc(a.name)} ••${esc(a.mask || "")}: <b>${money(a.available ?? a.current)}</b> disponible${a.available != null && a.current != null && a.available !== a.current ? ` <i>(${money(a.current)} con lo pendiente)</i>` : ""}`).join("\n"));
     return new Response("ok");
   }
   if (cmd === "/pendientes") {
@@ -793,7 +793,7 @@ async function buildReport(env, kind, refDate) {
   const cur = summarize(txs, s.tags, from, to);
   const prev = summarize(txs, s.tags, pFrom, pTo);
   const plaidStore = await getJ(env, "plaid", { items: [] });
-  const balance = plaidStore.items.flatMap((i) => i.accounts || []).reduce((a, x) => a + (x.current || 0), 0);
+  const balance = plaidStore.items.flatMap((i) => i.accounts || []).reduce((a, x) => a + (x.available ?? x.current ?? 0), 0);
   const rep = {
     id: kind + "_" + from,
     kind, title, from, to,
