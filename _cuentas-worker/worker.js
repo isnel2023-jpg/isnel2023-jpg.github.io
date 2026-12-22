@@ -13,7 +13,7 @@
 //              orders, sales, note, source:"plaid"|"manual", pending, account, pfc, logo}
 
 const TZ = "America/New_York"; // Miami
-const VERSION = 2;
+const VERSION = 3;
 
 const DEFAULT_TAGS = [
   { id: "Ingresos", color: "#34E3A0", kind: "in" },
@@ -187,11 +187,18 @@ function publicSettings(s) {
 }
 
 // ---------------------------------------------------------------- etiquetado
+// Zelle, traslados y depósitos: la misma persona puede ser salario, bono, ahorro o pago de un cliente.
+// Por eso nunca se aprenden como regla; el bot pregunta cada vez.
+const P2P = /\b(zelle|venmo|cash ?app|paypal|transfer|transferencia|wire|online payment|deposit|dep[oó]sito)\b/i;
+const canLearn = (t) => !P2P.test(((t.merchant || "") + " " + (t.name || "")));
+const genericRule = (r) => r.match && P2P.test(r.match) && !r.amount;
+
 function autoTag(tx, s) {
   const text = ((tx.merchant || "") + " " + (tx.name || "")).toLowerCase();
   const dir = tx.amount >= 0 ? "in" : "out";
   for (const r of s.rules) {
     if (!r.match && !r.amount) continue;
+    if (genericRule(r)) continue; // reglas viejas tipo "zelle payment to" no se usan
     if (r.dir && r.dir !== dir) continue;
     const okText = !r.match || text.includes(String(r.match).toLowerCase());
     const okAmount = !r.amount || Math.abs(Math.abs(tx.amount) - Number(r.amount)) <= Math.max(1, Number(r.amount) * 0.01);
@@ -487,7 +494,7 @@ function applyTag(s, txs, t, tag, client) {
   delete t.auto;
   delete t.asked;
   const key = merchantKey(t);
-  if (key.length < 3) return null;
+  if (key.length < 3 || !canLearn(t)) return null;
   const exists = s.rules.find((r) => r.match === key);
   if (exists) return null;
   const same = txs.filter((o) => o.id !== t.id && o.manualTag && merchantKey(o) === key && o.tag === tag).length;
@@ -525,6 +532,11 @@ async function tgWebhook(req, env, u) {
     if (kind === "r") {
       // "Siempre así": regla inmediata
       const key = merchantKey(t);
+      if (!canLearn(t)) {
+        await tg(s, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } });
+        await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Los Zelle y traslados no los aprendo: te pregunto cada vez" });
+        return new Response("ok");
+      }
       if (key.length >= 3 && !s.rules.some((r) => r.match === key)) {
         s.rules.unshift({ match: key, tag: t.tag, client: t.client || undefined, dir: t.amount >= 0 ? "in" : "out" });
         for (const o of txs) if (!o.manualTag && merchantKey(o) === key) { o.tag = t.tag; if (t.client) o.client = t.client; o.auto = "regla"; }
@@ -555,13 +567,13 @@ async function tgWebhook(req, env, u) {
     const sign = t.amount >= 0 ? "+" : "−";
     const head = `${em(tag)} <b>${sign}${money(Math.abs(t.amount))}</b> ${esc(who(t))} → <b>${esc(client || tag)}</b> ✅`;
     const already = s.rules.some((r) => r.match === merchantKey(t));
-    const kb = learned || already ? { inline_keyboard: [] } : {
+    const kb = learned || already || !canLearn(t) ? { inline_keyboard: [] } : {
       inline_keyboard: [[
         { text: "🧠 Siempre así", callback_data: `r|0|${t.id}`.slice(0, 64) },
         { text: "Solo esta vez", callback_data: `n|0|${t.id}`.slice(0, 64) },
       ]],
     };
-    const extra = learned ? `\n🧠 Ya lo vi dos veces: desde ahora lo etiqueto solo.` : already ? "" : `\n¿Lo etiqueto así siempre?`;
+    const extra = learned ? `\n🧠 Ya lo vi dos veces: desde ahora lo etiqueto solo.` : already || !canLearn(t) ? "" : `\n¿Lo etiqueto así siempre?`;
     await tg(s, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, parse_mode: "HTML", text: head + extra, reply_markup: kb });
     await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Guardado" });
     return new Response("ok");
@@ -1082,14 +1094,14 @@ async function handle(req, env) {
           if (!t) continue;
           for (const k of ["tag", "client", "note", "orders", "sales", "date", "name", "amount"]) if (it[k] !== undefined) t[k] = k === "amount" || k === "orders" || k === "sales" ? Number(it[k]) : it[k];
           if (it.tag !== undefined) { t.manualTag = true; delete t.auto; }
-          if (body.learn && it.tag && (t.merchant || t.name)) {
+          if (body.learn && it.tag && (t.merchant || t.name) && canLearn(t)) {
             const m = (t.merchant || t.name).toLowerCase().replace(/[#*0-9]+/g, " ").replace(/\s+/g, " ").trim().split(" ").slice(0, 3).join(" ");
             if (m.length >= 3 && !s.rules.some((r) => r.match === m)) {
               s.rules.unshift({ match: m, tag: it.tag, client: it.client || undefined, dir: t.amount >= 0 ? "in" : "out" });
               learned = m;
             }
             // aplica a los demás iguales que no se tocaron a mano
-            for (const o of txs) if (!o.manualTag && ((o.merchant || "") + " " + o.name).toLowerCase().includes(m)) { o.tag = it.tag; if (it.client) o.client = it.client; o.auto = "regla"; }
+            for (const o of txs) if (!o.manualTag && (o.amount >= 0) === (t.amount >= 0) && ((o.merchant || "") + " " + o.name).toLowerCase().includes(m)) { o.tag = it.tag; if (it.client) o.client = it.client; o.auto = "regla"; }
           }
         } else {
           const t = {
