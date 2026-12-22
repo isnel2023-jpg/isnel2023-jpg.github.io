@@ -179,7 +179,9 @@ function publicSettings(s) {
     emailFeed: { ready: !!s.ingestKey, masks: s.accountMasks || [], last: s.lastEmail || null },
     email: s.email || "",
     emailReady: !!s.resendKey,
-    telegram: s.telegram ? { bot: s.telegram.bot || "", linked: !!s.telegram.chat_id, user: s.telegram.user || "", link: s.telegram.chat_id ? "" : `https://t.me/${s.telegram.bot}?start=${s.telegram.code}`, code: s.telegram.chat_id ? "" : s.telegram.code } : null,
+    telegram: s.telegram ? { bot: s.telegram.bot || "", linked: !!s.telegram.chat_id, user: s.telegram.user || "", link: s.telegram.chat_id ? "" : `https://t.me/${s.telegram.bot}?start=${s.telegram.code}`, code: s.telegram.chat_id ? "" : s.telegram.code,
+      people: (s.telegram.extra || []).map((x) => x.name || "Sin nombre"),
+      invite: s.telegram.chat_id && s.telegram.invite ? { code: s.telegram.invite, link: `https://t.me/${s.telegram.bot}?start=${s.telegram.invite}` } : null } : null,
     plaid: { configured: !!(p.client_id && p.secret), env: p.env || "sandbox", client_id: p.client_id ? p.client_id.slice(0, 6) + "…" : "" },
   };
 }
@@ -375,7 +377,20 @@ async function ingestEmails(env, items) {
 
 // ---------------------------------------------------------------- Telegram
 // Bot gratis: avisa cada movimiento, pregunta los desconocidos con botones y aprende.
+// Avisos para todos: el dueño y las personas que agregó (ej. Valerie). body._all = true
 async function tg(s, method, body) {
+  if (body && body._all) {
+    const b = Object.assign({}, body); delete b._all;
+    const ids = [s.telegram.chat_id].concat((s.telegram.extra || []).map((x) => x.id)).filter(Boolean);
+    let first;
+    for (const id of ids) {
+      try { const r = await tg1(s, method, Object.assign({}, b, { chat_id: id })); if (first === undefined) first = r; } catch (e) { if (id === s.telegram.chat_id) throw e; }
+    }
+    return first;
+  }
+  return tg1(s, method, body);
+}
+async function tg1(s, method, body) {
   const res = await fetch(`https://api.telegram.org/bot${s.telegram.token}/${method}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -411,12 +426,12 @@ async function tgAnnounce(env, s, t, balance) {
   const pend = t.pending ? " <i>(pendiente)</i>" : "";
   if (t.amount >= 0) {
     if (known && t.client) {
-      await tg(s, "sendMessage", { chat_id: s.telegram.chat_id, parse_mode: "HTML", text: `💰 <b>Entró ${amt}</b> de ${esc(t.client)}${pend}${saldo}` });
+      await tg(s, "sendMessage", { _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML", text: `💰 <b>Entró ${amt}</b> de ${esc(t.client)}${pend}${saldo}` });
       t.notified = true;
       return;
     }
     const m = await tg(s, "sendMessage", {
-      chat_id: s.telegram.chat_id, parse_mode: "HTML",
+      _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML",
       text: `💰 <b>Entraron ${amt}</b>${pend}\n${esc(who(t))}\n\n¿De quién es? Toca un botón o respóndeme este mensaje.${saldo}`,
       reply_markup: tagKeyboard(s, t),
     });
@@ -426,7 +441,7 @@ async function tgAnnounce(env, s, t, balance) {
   }
   if (known) {
     await tg(s, "sendMessage", {
-      chat_id: s.telegram.chat_id, parse_mode: "HTML", disable_notification: true,
+      _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML", disable_notification: true,
       text: `${em(t.tag)} <b>−${amt}</b> ${esc(who(t))} → <b>${esc(t.tag)}</b> ✅${pend}${saldo}`,
       reply_markup: { inline_keyboard: [[{ text: "✏️ Cambiar etiqueta", callback_data: `e|0|${t.id}`.slice(0, 64) }]] },
     });
@@ -435,7 +450,7 @@ async function tgAnnounce(env, s, t, balance) {
   }
   const guess = t.tag && t.tag !== "Otros" ? `\nCreo que es <b>${esc(t.tag)}</b>, pero confírmame.` : "";
   const m = await tg(s, "sendMessage", {
-    chat_id: s.telegram.chat_id, parse_mode: "HTML",
+    _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML",
     text: `❓ <b>¿Gastaste ${amt} en ${esc(who(t))}?</b>${pend}\n${t.date}${guess}\n\n¿De qué fue? Toca una etiqueta, o respóndeme este mensaje con lo que fue (ej: "comida del equipo").${saldo}`,
     reply_markup: tagKeyboard(s, t),
   });
@@ -480,7 +495,7 @@ async function tgWebhook(req, env, u) {
   if (!s.telegram || !s.telegram.token) return new Response("no");
   if (!same(req.headers.get("x-telegram-bot-api-secret-token"), s.telegram.secret)) return new Response("no", { status: 403 });
   u = u || {};
-  const chatOk = (id) => s.telegram.chat_id && String(id) === String(s.telegram.chat_id);
+  const chatOk = (id) => (s.telegram.chat_id && String(id) === String(s.telegram.chat_id)) || (s.telegram.extra || []).some((x) => String(x.id) === String(id));
 
   // Botones
   if (u.callback_query) {
@@ -549,19 +564,26 @@ async function tgWebhook(req, env, u) {
 
   // Vincular: /start CODIGO (el código sale en el panel)
   // También sirve escribirle el código solo (por si Telegram no lo manda con Iniciar)
-  const bareCode = !s.telegram.chat_id && s.telegram.code && same(text.replace(/^\/start\s*/, ""), s.telegram.code);
-  if (text.startsWith("/start") || bareCode) {
-    const code = bareCode ? s.telegram.code : text.split(/\s+/)[1];
-    if (!s.telegram.chat_id && code && code === s.telegram.code) {
+  const arg = text.replace(/^\/start\s*/, "");
+  const isOwnerCode = !s.telegram.chat_id && s.telegram.code && same(arg, s.telegram.code);
+  const isInvite = s.telegram.chat_id && s.telegram.invite && same(arg, s.telegram.invite) && !chatOk(m.chat.id);
+  if (text.startsWith("/start") || isOwnerCode || isInvite) {
+    const welcome = `🦁 <b>Lion Cuentas conectado.</b>\n\nTe aviso cada vez que entre o salga plata. Si no sé qué fue un gasto, te pregunto y tú lo marcas con un botón. Lo que se repite lo aprendo solo.\n\n<b>Comandos</b>\n/semana  cómo va la semana\n/mes  cómo va el mes\n/saldo  saldo del banco\n/pendientes  gastos sin explicar\n/gasto 25 comida almuerzo  anotar a mano\n/ingreso 790 gaby  anotar un pago`;
+    const name = (m.from && (m.from.first_name || m.from.username)) || "";
+    if (isOwnerCode) {
       s.telegram.chat_id = m.chat.id;
-      s.telegram.user = (m.from && (m.from.first_name || m.from.username)) || "";
+      s.telegram.user = name;
+      s.telegram.invite = b64url(rnd(9));
       await putJ(env, "settings", s);
-      await tg(s, "sendMessage", {
-        chat_id: m.chat.id, parse_mode: "HTML",
-        text: `🦁 <b>Lion Cuentas conectado.</b>\n\nTe aviso cada vez que entre o salga plata. Si no sé qué fue un gasto, te pregunto y tú lo marcas con un botón. Lo que se repite lo aprendo solo.\n\n<b>Comandos</b>\n/semana  cómo va la semana\n/mes  cómo va el mes\n/saldo  saldo del banco\n/pendientes  gastos sin explicar\n/gasto 25 comida almuerzo  anotar a mano\n/ingreso 790 gaby  anotar un pago`,
-      });
+      await tg(s, "sendMessage", { chat_id: m.chat.id, parse_mode: "HTML", text: welcome });
+    } else if (isInvite) {
+      s.telegram.extra = (s.telegram.extra || []).concat([{ id: m.chat.id, name }]).slice(0, 5);
+      s.telegram.invite = b64url(rnd(9)); // cada código de invitación sirve una sola vez
+      await putJ(env, "settings", s);
+      await tg(s, "sendMessage", { chat_id: m.chat.id, parse_mode: "HTML", text: welcome });
+      try { await tg(s, "sendMessage", { chat_id: s.telegram.chat_id, text: `👥 ${name || "Alguien"} ya recibe los avisos de Lion Cuentas.` }); } catch (e) {}
     } else if (!chatOk(m.chat.id)) {
-      await tg(s, "sendMessage", { chat_id: m.chat.id, text: s.telegram.chat_id ? "Este bot es privado." : "Hola 👋 Para conectarme, escríbeme aquí el código que sale en el panel (Ajustes → Telegram)." });
+      await tg(s, "sendMessage", { chat_id: m.chat.id, text: s.telegram.chat_id ? "Este bot es privado. Si te invitaron, escríbeme el código de invitación que sale en el panel." : "Hola 👋 Para conectarme, escríbeme aquí el código que sale en el panel (Ajustes → Telegram)." });
     }
     return new Response("ok");
   }
@@ -787,7 +809,7 @@ async function tgReport(s, rep) {
   const head = rep.kind === "month" ? "🗓 <b>CIERRE DEL MES</b>" : "📈 <b>REPORTE DEL DOMINGO</b>";
   const html = `${head}\n<b>${esc(rep.title)}</b>\n\n🟢 Entró <b>${money(rep.cur.income)}</b>\n🔴 Salió <b>${money(rep.cur.expenses)}</b>\n${rep.cur.net >= 0 ? "✨" : "⚠️"} Ganancia <b>${money(rep.cur.net)}</b>${rep.balance != null ? `\n🏦 Saldo <b>${money(rep.balance)}</b>` : ""}\n\n${cl}\n\n<b>En qué se fue la plata</b>\n${tags || "Sin gastos."}\n\n🦁 ${esc(rep.text)}`;
   try {
-    await tg(s, "sendMessage", { chat_id: s.telegram.chat_id, parse_mode: "HTML", text: html.slice(0, 4000), reply_markup: { inline_keyboard: [[{ text: "Abrir el panel", url: "https://lionsystemsgroup.com/cuentas/" }]] } });
+    await tg(s, "sendMessage", { _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML", text: html.slice(0, 4000), reply_markup: { inline_keyboard: [[{ text: "Abrir el panel", url: "https://lionsystemsgroup.com/cuentas/" }]] } });
   } catch (e) {}
 }
 
@@ -872,7 +894,7 @@ async function handle(req, env) {
       if (lock.all.length === 5 || lock.all.length === 20) {
         const s = await settings(env);
         if (s.telegram && s.telegram.chat_id) {
-          try { await tg(s, "sendMessage", { chat_id: s.telegram.chat_id, text: `🚨 Alguien puso mal la contraseña del panel ${lock.all.length} veces en la última hora.${lock.all.length >= 20 ? " Lo bloqueé por 1 hora." : ""} Si no fuiste tú, cambia la contraseña.` }); } catch (e) {}
+          try { await tg(s, "sendMessage", { _all: true, chat_id: s.telegram.chat_id, text: `🚨 Alguien puso mal la contraseña del panel ${lock.all.length} veces en la última hora.${lock.all.length >= 20 ? " Lo bloqueé por 1 hora." : ""} Si no fuiste tú, cambia la contraseña.` }); } catch (e) {}
         }
       }
       await new Promise((r) => setTimeout(r, 800));
@@ -882,7 +904,7 @@ async function handle(req, env) {
     const s = await settings(env);
     if (s.telegram && s.telegram.chat_id) {
       const where = [req.cf && req.cf.city, req.cf && req.cf.country].filter(Boolean).join(", ");
-      try { await tg(s, "sendMessage", { chat_id: s.telegram.chat_id, text: `🔐 Entraron al panel de cuentas${where ? " desde " + where : ""}. Si no fuiste tú, cambia la contraseña ya (Ajustes).` }); } catch (e) {}
+      try { await tg(s, "sendMessage", { _all: true, chat_id: s.telegram.chat_id, text: `🔐 Entraron al panel de cuentas${where ? " desde " + where : ""}. Si no fuiste tú, cambia la contraseña ya (Ajustes).` }); } catch (e) {}
     }
     return json(req, { token: await makeToken(auth) });
   }
@@ -926,12 +948,22 @@ async function handle(req, env) {
     if (p === "/telegram" && req.method === "POST") {
       const s = await settings(env);
       if (body.unlink) {
-        if (s.telegram) { delete s.telegram.chat_id; s.telegram.code = b64url(rnd(9)); }
+        if (s.telegram) { delete s.telegram.chat_id; delete s.telegram.extra; delete s.telegram.invite; s.telegram.code = b64url(rnd(9)); }
+        await putJ(env, "settings", s);
+        return json(req, { settings: publicSettings(s) });
+      }
+      if (body.newInvite && s.telegram && s.telegram.chat_id) {
+        s.telegram.invite = b64url(rnd(9));
+        await putJ(env, "settings", s);
+        return json(req, { settings: publicSettings(s) });
+      }
+      if (body.removePerson !== undefined && s.telegram) {
+        s.telegram.extra = (s.telegram.extra || []).filter((_, i) => i !== Number(body.removePerson));
         await putJ(env, "settings", s);
         return json(req, { settings: publicSettings(s) });
       }
       if (body.test) {
-        await tg(s, "sendMessage", { chat_id: s.telegram.chat_id, parse_mode: "HTML", text: "🦁 <b>Prueba de Lion Cuentas.</b> Si ves esto, todo funciona." });
+        await tg(s, "sendMessage", { _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML", text: "🦁 <b>Prueba de Lion Cuentas.</b> Si ves esto, todo funciona." });
         return json(req, { ok: true });
       }
       const token = String(body.token || "").trim();

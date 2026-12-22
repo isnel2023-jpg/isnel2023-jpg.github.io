@@ -350,6 +350,11 @@
     const tgS = s.telegram;
     $("#tgBody").innerHTML = tgS && tgS.linked
       ? `<div class="ok">✅ Conectado${tgS.user ? " con " + esc(tgS.user) : ""} · @${esc(tgS.bot)}</div>
+         ${(tgS.people || []).map((n, i) => `<div class="acc"><span>👥 ${esc(n)} también recibe los avisos</span><button class="link" data-tgrm="${i}">Quitar</button></div>`).join("")}
+         ${tgS.invite ? `<div class="stack"><p><b>Agregar a otra persona</b> (ej. Valerie): que abra este link y le dé Iniciar, o que le escriba al bot este código. Sirve una sola vez.</p>
+           <a class="btn" style="text-align:center;text-decoration:none" href="${esc(tgS.invite.link)}" target="_blank" rel="noopener">Link de invitación</a>
+           <code style="user-select:all;font-size:1.1em;text-align:center">${esc(tgS.invite.code)}</code>
+           <button class="link" id="tgRefresh">Ya se conectó ↻</button></div>` : `<button class="link" id="tgInvite">Agregar a otra persona</button>`}
          <div class="stack"><button class="btn" id="tgTest">Mandar mensaje de prueba</button><button class="link" id="tgUnlink">Desvincular</button></div>`
       : tgS && tgS.bot
       ? `<div class="stack"><p>Ya está el bot <b>@${esc(tgS.bot)}</b>. Falta que lo abras y le des <b>Iniciar</b>:</p>
@@ -527,8 +532,10 @@
   document.addEventListener("click", async (e) => {
     const id = e.target.id;
     if (id === "tgTest") { try { await call("/telegram", { body: { test: true } }); toast("Mira tu Telegram 👀"); } catch (err) { toast(err.message); } }
+    if (id === "tgInvite") { try { const r = await call("/telegram", { body: { newInvite: true } }); D.settings = r.settings; renderSettings(); } catch (err) { toast(err.message); } }
+    if (e.target.dataset && e.target.dataset.tgrm !== undefined) { try { const r = await call("/telegram", { body: { removePerson: Number(e.target.dataset.tgrm) } }); D.settings = r.settings; renderSettings(); } catch (err) { toast(err.message); } }
     if (id === "tgUnlink") { const r = await call("/telegram", { body: { unlink: true } }); D.settings = r.settings; renderSettings(); }
-    if (id === "tgRefresh") { await load(); renderSettings(); toast(D.settings.telegram && D.settings.telegram.linked ? "✅ Conectado" : "Todavía no veo el Iniciar"); }
+    if (id === "tgRefresh") { await load(); renderSettings(); toast(D.settings.telegram && D.settings.telegram.linked ? "✅ Conectado" + ((D.settings.telegram.people || []).length ? " · " + D.settings.telegram.people.join(", ") : "") : "Todavía no veo el Iniciar"); }
     if (id === "plaidEdit") { $("#plaidForm").hidden = false; }
     if (id === "plaidLink") openPlaid();
     if (id === "bankOnly") {
