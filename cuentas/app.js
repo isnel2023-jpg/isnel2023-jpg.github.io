@@ -171,7 +171,7 @@
 
     const accs = D.bank.items.flatMap((i) => i.accounts || []);
     if (accs.length) {
-      countUp($("#bankBal"), accs.reduce((a, x) => a + (x.current || 0), 0), (v) => money(v));
+      countUp($("#bankBal"), accs.reduce((a, x) => a + (x.available ?? x.current ?? 0), 0), (v) => money(v));
       $("#bankSub").textContent = accs.map((a) => `${a.name} ••${a.mask || ""}`).join(" · ");
     } else { $("#bankBal").textContent = "—"; $("#bankSub").textContent = "Conecta tu banco en Ajustes"; }
     $("#pendCount").textContent = D.tx.filter(isPend).length;
@@ -375,7 +375,7 @@
       <div id="emailScript"></div>`;
     const pl = s.plaid;
     const accs = D.bank.items;
-    $("#plaidBody").innerHTML = (accs.length ? accs.map((it) => `<div class="ok">🏦 ${esc(it.institution)} conectado</div>${(it.accounts || []).map((a) => `<div class="acc"><span>${esc(a.name)} ••${esc(a.mask || "")}</span><b>${money(a.current)}</b></div>`).join("")}${it.error ? `<p class="err">${esc(it.error)}</p>` : ""}`).join("") : "") +
+    $("#plaidBody").innerHTML = (accs.length ? accs.map((it) => `<div class="ok">🏦 ${esc(it.institution)} conectado</div>${(it.accounts || []).map((a) => `<div class="acc"><span>${esc(a.name)} ••${esc(a.mask || "")}</span><b>${money(a.available ?? a.current)}</b></div>`).join("")}${it.error ? `<p class="err">${esc(it.error)}</p>` : ""}`).join("") : "") +
       (pl.configured
         ? `<div class="stack"><p class="muted">Llaves guardadas (${esc(pl.client_id)}) · modo <b>${pl.env === "production" ? "real" : "prueba"}</b></p>
            <button class="btn gold" id="plaidLink">${accs.length ? "Conectar otra cuenta" : "Conectar mi banco"}</button>
