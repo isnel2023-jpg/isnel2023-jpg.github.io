@@ -426,7 +426,10 @@
       const opts = t.amount >= 0
         ? D.settings.clients.map((c) => `<button data-set-client="${esc(c)}" style="--c:#34E3A0"><i></i>💰 ${esc(c)}</button>`).join("") + D.settings.tags.filter((x) => x.id !== "Ingresos").map((x) => `<button data-set="${esc(x.id)}" style="--c:${x.color}"><i></i>${esc(x.id)}</button>`).join("")
         : D.settings.tags.filter((x) => x.id !== "Ingresos").map((x) => `<button data-set="${esc(x.id)}" style="--c:${x.color}"><i></i>${EMO[x.id] || ""} ${esc(x.id)}</button>`).join("");
-      pop.innerHTML = opts + `<label class="learn"><input type="checkbox" id="learn" checked> Etiquetar siempre así a “${esc((t.merchant || t.name).slice(0, 22))}”</label>`;
+      const p2p = /\b(zelle|venmo|cash ?app|paypal|transfer|transferencia|wire|online payment|deposit|dep[oó]sito)\b/i.test(`${t.merchant || ""} ${t.name || ""}`);
+      pop.innerHTML = opts + (p2p
+        ? `<p class="muted" style="font-size:.78rem;margin:.4rem 0 0">Los Zelle y traslados se marcan uno por uno.</p><input type="checkbox" id="learn" hidden>`
+        : `<label class="learn"><input type="checkbox" id="learn"> Etiquetar siempre así a “${esc((t.merchant || t.name).slice(0, 22))}”</label>`);
       pop.dataset.id = t.id;
       pop.hidden = false;
       const r = pick.getBoundingClientRect();
