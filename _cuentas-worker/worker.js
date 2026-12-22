@@ -1101,7 +1101,7 @@ async function handle(req, env) {
               learned = m;
             }
             // aplica a los demás iguales que no se tocaron a mano
-            for (const o of txs) if (!o.manualTag && ((o.merchant || "") + " " + o.name).toLowerCase().includes(m)) { o.tag = it.tag; if (it.client) o.client = it.client; o.auto = "regla"; }
+            for (const o of txs) if (!o.manualTag && (o.amount >= 0) === (t.amount >= 0) && ((o.merchant || "") + " " + o.name).toLowerCase().includes(m)) { o.tag = it.tag; if (it.client) o.client = it.client; o.auto = "regla"; }
           }
         } else {
           const t = {
