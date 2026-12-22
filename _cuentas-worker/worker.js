@@ -573,7 +573,7 @@ async function tgWebhook(req, env, u) {
         { text: "Solo esta vez", callback_data: `n|0|${t.id}`.slice(0, 64) },
       ]],
     };
-    const extra = learned ? `\n🧠 Ya lo vi dos veces: desde ahora lo etiqueto solo.` : already ? "" : `\n¿Lo etiqueto así siempre?`;
+    const extra = learned ? `\n🧠 Ya lo vi dos veces: desde ahora lo etiqueto solo.` : already || !canLearn(t) ? "" : `\n¿Lo etiqueto así siempre?`;
     await tg(s, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, parse_mode: "HTML", text: head + extra, reply_markup: kb });
     await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Guardado" });
     return new Response("ok");
