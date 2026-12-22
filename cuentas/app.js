@@ -351,7 +351,7 @@
     $("#tgBody").innerHTML = tgS && tgS.linked
       ? `<div class="ok">✅ Conectado${tgS.user ? " con " + esc(tgS.user) : ""} · @${esc(tgS.bot)}</div>
          ${(tgS.people || []).map((n, i) => `<div class="acc"><span>👥 ${esc(n)} también recibe los avisos</span><button class="link" data-tgrm="${i}">Quitar</button></div>`).join("")}
-         ${tgS.invite ? `<div class="stack"><p><b>Agregar a otra persona</b> (ej. Valerie): que abra este link y le dé Iniciar, o que le escriba al bot este código. Sirve una sola vez.</p>
+         ${tgS.invite ? `<div class="stack"><p><b>Agregar a otra persona</b> (ej. Valerie): que abra este link y le dé Iniciar, o que le escriba al bot este código. Sirve una sola vez y vence en 48 horas.</p>
            <a class="btn" style="text-align:center;text-decoration:none" href="${esc(tgS.invite.link)}" target="_blank" rel="noopener">Link de invitación</a>
            <code style="user-select:all;font-size:1.1em;text-align:center">${esc(tgS.invite.code)}</code>
            <button class="link" id="tgRefresh">Ya se conectó ↻</button></div>` : `<button class="link" id="tgInvite">Agregar a otra persona</button>`}

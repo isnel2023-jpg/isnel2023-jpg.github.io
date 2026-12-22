@@ -181,7 +181,7 @@ function publicSettings(s) {
     emailReady: !!s.resendKey,
     telegram: s.telegram ? { bot: s.telegram.bot || "", linked: !!s.telegram.chat_id, user: s.telegram.user || "", link: s.telegram.chat_id ? "" : `https://t.me/${s.telegram.bot}?start=${s.telegram.code}`, code: s.telegram.chat_id ? "" : s.telegram.code,
       people: (s.telegram.extra || []).map((x) => x.name || "Sin nombre"),
-      invite: s.telegram.chat_id && s.telegram.invite ? { code: s.telegram.invite, link: `https://t.me/${s.telegram.bot}?start=${s.telegram.invite}` } : null } : null,
+      invite: s.telegram.chat_id && s.telegram.invite && Date.now() - (s.telegram.inviteAt || 0) < 48 * 3600e3 ? { code: s.telegram.invite, link: `https://t.me/${s.telegram.bot}?start=${s.telegram.invite}` } : null } : null,
     plaid: { configured: !!(p.client_id && p.secret), env: p.env || "sandbox", client_id: p.client_id ? p.client_id.slice(0, 6) + "…" : "" },
   };
 }
@@ -383,9 +383,15 @@ async function tg(s, method, body) {
     const b = Object.assign({}, body); delete b._all;
     const ids = [s.telegram.chat_id].concat((s.telegram.extra || []).map((x) => x.id)).filter(Boolean);
     let first;
+    const sent = [];
     for (const id of ids) {
-      try { const r = await tg1(s, method, Object.assign({}, b, { chat_id: id })); if (first === undefined) first = r; } catch (e) { if (id === s.telegram.chat_id) throw e; }
+      try {
+        const r = await tg1(s, method, Object.assign({}, b, { chat_id: id }));
+        if (first === undefined) first = r;
+        if (r && r.message_id) sent.push([id, r.message_id]);
+      } catch (e) { if (id === s.telegram.chat_id) throw e; }
     }
+    if (first && typeof first === "object") first._sent = sent;
     return first;
   }
   return tg1(s, method, body);
@@ -435,7 +441,7 @@ async function tgAnnounce(env, s, t, balance) {
       text: `💰 <b>Entraron ${amt}</b>${pend}\n${esc(who(t))}\n\n¿De quién es? Toca un botón o respóndeme este mensaje.${saldo}`,
       reply_markup: tagKeyboard(s, t),
     });
-    await rememberAsk(env, m.message_id, t.id);
+    await rememberAsk(env, m, t.id);
     t.asked = true;
     return;
   }
@@ -454,15 +460,18 @@ async function tgAnnounce(env, s, t, balance) {
     text: `❓ <b>¿Gastaste ${amt} en ${esc(who(t))}?</b>${pend}\n${t.date}${guess}\n\n¿De qué fue? Toca una etiqueta, o respóndeme este mensaje con lo que fue (ej: "comida del equipo").${saldo}`,
     reply_markup: tagKeyboard(s, t),
   });
-  await rememberAsk(env, m.message_id, t.id);
+  await rememberAsk(env, m, t.id);
   t.asked = true;
 }
 
-async function rememberAsk(env, msgId, txId) {
+// Guarda qué movimiento preguntó cada mensaje, para entender cuando alguien lo responde.
+// La clave es chat:mensaje, porque cada chat numera sus mensajes por separado.
+async function rememberAsk(env, m, txId, chatId) {
+  const pairs = m && m._sent && m._sent.length ? m._sent : [[chatId, m && m.message_id]];
   const asks = await getJ(env, "asks", {});
-  asks[msgId] = txId;
+  for (const [c, id] of pairs) if (id) asks[`${c}:${id}`] = txId;
   const keys = Object.keys(asks);
-  if (keys.length > 400) for (const k of keys.slice(0, keys.length - 400)) delete asks[k];
+  if (keys.length > 600) for (const k of keys.slice(0, keys.length - 600)) delete asks[k];
   await putJ(env, "asks", asks);
 }
 
@@ -566,19 +575,19 @@ async function tgWebhook(req, env, u) {
   // También sirve escribirle el código solo (por si Telegram no lo manda con Iniciar)
   const arg = text.replace(/^\/start\s*/, "");
   const isOwnerCode = !s.telegram.chat_id && s.telegram.code && same(arg, s.telegram.code);
-  const isInvite = s.telegram.chat_id && s.telegram.invite && same(arg, s.telegram.invite) && !chatOk(m.chat.id);
+  const isInvite = s.telegram.chat_id && s.telegram.invite && same(arg, s.telegram.invite) && !chatOk(m.chat.id)
+    && Date.now() - (s.telegram.inviteAt || 0) < 48 * 3600e3 && (s.telegram.extra || []).length < 5;
   if (text.startsWith("/start") || isOwnerCode || isInvite) {
     const welcome = `🦁 <b>Lion Cuentas conectado.</b>\n\nTe aviso cada vez que entre o salga plata. Si no sé qué fue un gasto, te pregunto y tú lo marcas con un botón. Lo que se repite lo aprendo solo.\n\n<b>Comandos</b>\n/semana  cómo va la semana\n/mes  cómo va el mes\n/saldo  saldo del banco\n/pendientes  gastos sin explicar\n/gasto 25 comida almuerzo  anotar a mano\n/ingreso 790 gaby  anotar un pago`;
     const name = (m.from && (m.from.first_name || m.from.username)) || "";
     if (isOwnerCode) {
       s.telegram.chat_id = m.chat.id;
       s.telegram.user = name;
-      s.telegram.invite = b64url(rnd(9));
       await putJ(env, "settings", s);
       await tg(s, "sendMessage", { chat_id: m.chat.id, parse_mode: "HTML", text: welcome });
     } else if (isInvite) {
       s.telegram.extra = (s.telegram.extra || []).concat([{ id: m.chat.id, name }]).slice(0, 5);
-      s.telegram.invite = b64url(rnd(9)); // cada código de invitación sirve una sola vez
+      delete s.telegram.invite; delete s.telegram.inviteAt; // cada invitación sirve una sola vez
       await putJ(env, "settings", s);
       await tg(s, "sendMessage", { chat_id: m.chat.id, parse_mode: "HTML", text: welcome });
       try { await tg(s, "sendMessage", { chat_id: s.telegram.chat_id, text: `👥 ${name || "Alguien"} ya recibe los avisos de Lion Cuentas.` }); } catch (e) {}
@@ -595,7 +604,7 @@ async function tgWebhook(req, env, u) {
   // Respuesta a una pregunta: se guarda como nota y, si nombra una etiqueta, se etiqueta
   if (m.reply_to_message) {
     const asks = await getJ(env, "asks", {});
-    const txId = asks[m.reply_to_message.message_id];
+    const txId = asks[`${m.chat.id}:${m.reply_to_message.message_id}`] || asks[m.reply_to_message.message_id];
     const t = txId && (txs.find((x) => x.id === txId) || txs.find((x) => x.pendingId === txId));
     if (t) {
       t.note = text;
@@ -639,7 +648,7 @@ async function tgWebhook(req, env, u) {
     await say(`❓ Tengo <b>${pend.length}</b> sin explicar. Te los mando:`);
     for (const t of pend) {
       const mm = await say(`❓ <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</b> ${esc(who(t))} · ${t.date}`, { reply_markup: tagKeyboard(s, t) });
-      await rememberAsk(env, mm.message_id, t.id);
+      await rememberAsk(env, mm, t.id, m.chat.id);
     }
     return new Response("ok");
   }
@@ -954,6 +963,7 @@ async function handle(req, env) {
       }
       if (body.newInvite && s.telegram && s.telegram.chat_id) {
         s.telegram.invite = b64url(rnd(9));
+        s.telegram.inviteAt = Date.now();
         await putJ(env, "settings", s);
         return json(req, { settings: publicSettings(s) });
       }
