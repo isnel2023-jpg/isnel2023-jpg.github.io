@@ -106,7 +106,7 @@
   }
   const color = (tag) => (D.tagMap[tag] && D.tagMap[tag].color) || "#7D8597";
   const skip = (t) => D.tagMap[t.tag] && D.tagMap[t.tag].kind === "skip";
-  const isPend = (t) => t.asked || (t.source === "plaid" && !t.manualTag && t.auto !== "regla");
+  const isPend = (t) => t.asked || (t.source !== "manual" && !t.manualTag && t.auto !== "regla");
 
   function sum(from, to) {
     let inc = 0, out = 0;
@@ -357,6 +357,16 @@
          <button class="link" id="tgRefresh">Ya le di Iniciar ↻</button></div>`
       : `<ol class="howto"><li>En Telegram abre <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> y escribe <code>/newbot</code>.</li><li>Ponle nombre (ej: Lion Cuentas) y un usuario que termine en <i>bot</i>.</li><li>Copia el token que te da y pégalo aquí.</li></ol>
          <form class="stack" id="tgForm"><input id="tgToken" placeholder="123456789:AA…" autocomplete="off"><button class="btn gold" type="submit">Conectar bot</button></form>`;
+    const ef = s.emailFeed || {};
+    $("#emailBody").innerHTML = (ef.ready
+      ? `<div class="ok">✅ Programa creado${ef.last ? " · último correo leído " + ago(ef.last) : " · esperando el primer correo"}</div>`
+      : "") +
+      `<form class="stack" id="emailForm">
+        <label class="muted" style="font-size:.8rem">Últimos 4 números de la cuenta de Lion (puedes poner varias, separadas por coma)</label>
+        <input id="emMasks" placeholder="Ej: 4421" value="${esc((ef.masks || []).join(", "))}" inputmode="numeric">
+        <button class="btn gold" type="submit">${ef.ready ? "Guardar y ver el programa" : "Crear el programa para Gmail"}</button>
+      </form>
+      <div id="emailScript"></div>`;
     const pl = s.plaid;
     const accs = D.bank.items;
     $("#plaidBody").innerHTML = (accs.length ? accs.map((it) => `<div class="ok">🏦 ${esc(it.institution)} conectado</div>${(it.accounts || []).map((a) => `<div class="acc"><span>${esc(a.name)} ••${esc(a.mask || "")}</span><b>${money(a.current)}</b></div>`).join("")}${it.error ? `<p class="err">${esc(it.error)}</p>` : ""}`).join("") : "") +
@@ -497,6 +507,16 @@
       e.preventDefault();
       try { const r = await call("/telegram", { body: { token: $("#tgToken").value } }); D.settings = r.settings; renderSettings(); toast("Bot listo. Ábrelo y dale Iniciar"); } catch (err) { toast(err.message); }
     }
+    if (e.target.id === "emailForm") {
+      e.preventDefault();
+      try {
+        const masks = $("#emMasks").value.split(/[,\s]+/).filter(Boolean);
+        const r = await call("/email", { body: { masks } });
+        D.settings = r.settings;
+        renderSettings();
+        showScript(r.ingestUrl);
+      } catch (err) { toast(err.message); }
+    }
     if (e.target.id === "plaidForm") {
       e.preventDefault();
       try { const r = await call("/settings", { body: { plaid: { client_id: $("#plId").value, secret: $("#plSecret").value, env: $("#plEnv").value } } }); D.settings = r.settings; D.tagMap = Object.fromEntries(D.settings.tags.map((t) => [t.id, t])); renderSettings(); toast("Llaves guardadas"); } catch (err) { toast(err.message); }
@@ -515,6 +535,48 @@
     e.preventDefault();
     try { const r = await call("/password", { body: { password: $("#newPass").value } }); token = r.token; localStorage.setItem(TK, token); $("#newPass").value = ""; toast("Contraseña cambiada"); } catch (err) { toast(err.message); }
   };
+
+  function gasCode(url) {
+    return `// Lion Cuentas · lee las alertas de Chase y las manda al panel. Gratis.
+var LION_URL = ${JSON.stringify(url)};
+
+function lionCuentas() {
+  var props = PropertiesService.getScriptProperties();
+  var desde = Number(props.getProperty("desde") || (Date.now() - 2 * 86400000));
+  var hilos = GmailApp.search("from:no.reply.alerts@chase.com newer_than:3d", 0, 50);
+  var items = [];
+  hilos.forEach(function (h) {
+    h.getMessages().forEach(function (m) {
+      if (m.getDate().getTime() <= desde) return;
+      if (String(m.getFrom()).indexOf("alerts@chase.com") < 0) return;
+      items.push({ id: m.getId(), date: m.getDate().toISOString(), subject: m.getSubject(), text: m.getPlainBody().slice(0, 6000) });
+    });
+  });
+  if (!items.length) return;
+  var r = UrlFetchApp.fetch(LION_URL, { method: "post", contentType: "application/json", payload: JSON.stringify({ items: items }), muteHttpExceptions: true });
+  if (r.getResponseCode() === 200) props.setProperty("desde", String(Date.now() - 60000));
+  Logger.log(r.getContentText());
+}
+
+function instalar() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger("lionCuentas").timeBased().everyMinutes(5).create();
+  lionCuentas();
+}`;
+  }
+  function showScript(url) {
+    const code = gasCode(url);
+    $("#emailScript").innerHTML = `<ol class="howto">
+      <li>En la app de Chase: <b>Perfil → Alertas</b>, en la cuenta de Lion activa por correo: <i>compras con tarjeta</i> (desde $0.01), <i>Zelle enviado y recibido</i>, <i>depósitos</i> y <i>retiros/pagos</i>.</li>
+      <li>Abre <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">script.google.com</a> con tu Gmail (el que recibe las alertas).</li>
+      <li>Borra lo que haya, pega el programa de abajo y guarda (⌘S).</li>
+      <li>Arriba elige la función <b>instalar</b> y dale <b>Ejecutar</b>. Google te pide permiso: <i>Revisar permisos → tu cuenta → Avanzado → Ir a (no seguro) → Permitir</i>. Es tu propio programa.</li>
+      <li>Listo: cada 5 minutos revisa tus correos de Chase y el bot te avisa.</li></ol>
+      <textarea id="gasCode" readonly style="width:100%;height:170px;margin-top:12px;font:12px/1.4 ui-monospace,Menlo,monospace;padding:12px;border-radius:12px;border:1px solid var(--line2);background:rgba(0,0,0,.35);color:var(--txt2)"></textarea>
+      <button class="btn gold" type="button" id="copyGas" style="margin-top:8px;width:100%">Copiar el programa</button>`;
+    $("#gasCode").value = code;
+    $("#copyGas").onclick = async () => { try { await navigator.clipboard.writeText(code); toast("Copiado ✅"); } catch (e) { $("#gasCode").select(); toast("Selecciona y copia"); } };
+  }
 
   function loadScript(src) {
     return new Promise((ok, ko) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = ko; document.head.appendChild(s); });
@@ -591,6 +653,7 @@
       return { tx: JSON.parse(JSON.stringify(demo.tx)), learned: opts.body.learn ? (t.merchant || t.name).toLowerCase().split(" ")[0] : null };
     }
     if (path === "/tx") { demo.tx.unshift(Object.assign({ id: "d" + Math.random(), source: "manual", manualTag: true }, opts.body)); return { tx: JSON.parse(JSON.stringify(demo.tx)) }; }
+    if (path === "/email") { demo.settings.emailFeed = { ready: true, masks: opts.body.masks || [], last: null }; return { settings: demo.settings, ingestUrl: API + "/ingest/DEMO" }; }
     if (path === "/settings") { Object.assign(demo.settings, opts.body); return { settings: demo.settings }; }
     return { ok: true, sync: { added: 0 } };
   }

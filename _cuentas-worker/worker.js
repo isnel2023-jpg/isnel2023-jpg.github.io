@@ -13,7 +13,7 @@
 //              orders, sales, note, source:"plaid"|"manual", pending, account, pfc, logo}
 
 const TZ = "America/New_York"; // Miami
-const VERSION = 1;
+const VERSION = 2;
 
 const DEFAULT_TAGS = [
   { id: "Ingresos", color: "#34E3A0", kind: "in" },
@@ -82,20 +82,40 @@ const b64url = (buf) => b64(buf).replace(/\+/g, "-").replace(/\//g, "_").replace
 const rnd = (n = 16) => crypto.getRandomValues(new Uint8Array(n));
 const r2 = (n) => Math.round(n * 100) / 100;
 
+// Solo el panel de Lion (y pruebas en tu computador) puede hablar con este servidor desde un navegador.
+const ALLOWED_ORIGINS = ["https://lionsystemsgroup.com", "https://www.lionsystemsgroup.com", "https://isnel2023-jpg.github.io"];
 function cors(req) {
-  const o = req.headers.get("origin") || "*";
-  return {
-    "access-control-allow-origin": o,
+  const o = req.headers.get("origin") || "";
+  const ok = ALLOWED_ORIGINS.includes(o) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o);
+  const h = {
     "access-control-allow-headers": "authorization, content-type",
     "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
     "access-control-max-age": "86400",
     vary: "origin",
   };
+  if (ok) h["access-control-allow-origin"] = o;
+  return h;
 }
+const SEC_HEADERS = {
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer",
+  "strict-transport-security": "max-age=31536000; includeSubDomains",
+  "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+};
+// Compara claves sin dar pistas por el tiempo que tarda.
+function same(a, b) {
+  a = String(a || ""); b = String(b || "");
+  if (!a || !b || a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
 function json(req, body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: Object.assign({ "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }, cors(req)),
+    headers: Object.assign({ "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }, SEC_HEADERS, cors(req)),
   });
 }
 const fail = (req, status, code, message) => json(req, { error: { code, message } }, status);
@@ -117,7 +137,7 @@ async function hmac(keyB64, data) {
   return b64url(await crypto.subtle.sign("HMAC", k, enc.encode(data)));
 }
 async function makeToken(auth) {
-  const exp = Date.now() + 1000 * 60 * 60 * 24 * 30; // 30 días
+  const exp = Date.now() + 1000 * 60 * 60 * 24 * 14; // 14 días
   return exp + "." + (await hmac(auth.key, "s." + exp));
 }
 async function checkToken(env, req) {
@@ -127,7 +147,7 @@ async function checkToken(env, req) {
   if (!exp || !sig || Number(exp) < Date.now()) return false;
   const auth = await getJ(env, "auth", null);
   if (!auth) return false;
-  return (await hmac(auth.key, "s." + exp)) === sig;
+  return same(await hmac(auth.key, "s." + exp), sig);
 }
 
 // Fecha de hoy en Miami, "YYYY-MM-DD"
@@ -156,6 +176,7 @@ function publicSettings(s) {
     rules: s.rules,
     clients: s.clients,
     bankFrom: s.bankFrom || "2026-12-14",
+    emailFeed: { ready: !!s.ingestKey, masks: s.accountMasks || [], last: s.lastEmail || null },
     email: s.email || "",
     emailReady: !!s.resendKey,
     telegram: s.telegram ? { bot: s.telegram.bot || "", linked: !!s.telegram.chat_id, user: s.telegram.user || "", link: s.telegram.chat_id ? "" : `https://t.me/${s.telegram.bot}?start=${s.telegram.code}` } : null,
@@ -283,6 +304,75 @@ async function syncAll(env, opts = {}) {
   return { added, modified, removed, notified: fresh.length };
 }
 
+// ---------------------------------------------------------------- correos de alerta del banco (gratis, sin Plaid)
+// Un Google Apps Script en el Gmail del dueño manda aquí los correos de alertas de Chase.
+const MESES_ES = { ene: 1, feb: 2, mar: 3, abr: 4, may: 5, jun: 6, jul: 7, ago: 8, sep: 9, set: 9, oct: 10, nov: 11, dic: 12,
+  jan: 1, apr: 4, aug: 8, dec: 12 };
+function parseFecha(str) {
+  const m = String(str || "").toLowerCase().match(/([a-zé]{3})[a-zé]*\.?\s+(\d{1,2}),?\s+(\d{4})/);
+  if (!m || !MESES_ES[m[1]]) return null;
+  return `${m[3]}-${String(MESES_ES[m[1]]).padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+}
+function parseAlert(it) {
+  const subject = String(it.subject || "");
+  const raw = String(it.text || "");
+  if (/estado de cuenta|statement|seguridad|security|contraseña|password|dispositivo|device|notificación nueva/i.test(subject)) return null;
+  // tabla "| Clave | *Valor* |"
+  const kv = {};
+  for (const m of raw.matchAll(/\|\s*([^|*\n]{2,40}?)\s*\|\s*\*?([^|*\n]+?)\*?\s*\|/g)) kv[m[1].trim().toLowerCase()] = m[2].trim();
+  const pick = (...keys) => { for (const k of Object.keys(kv)) if (keys.some((x) => k.startsWith(x))) return kv[k]; return null; };
+  const text = raw.replace(/[|*#]/g, " ").replace(/\s+/g, " ").trim();
+  const amtStr = pick("cantidad", "amount", "monto", "importe") || (subject.match(/\$\s?[\d,]+\.\d{2}/) || text.match(/\$\s?[\d,]+\.\d{2}/) || [""])[0];
+  const amount = Number(String(amtStr).replace(/[^\d.]/g, ""));
+  if (!amount) return null;
+  const head = subject + " " + text.slice(0, 400);
+  const isIn = /recibiste|te envió|te envio|sent you|you received|depósito|deposito|deposit|reembolso|refund|abono|credited|crédito a tu cuenta/i.test(head);
+  let name =
+    (text.match(/([A-ZÁÉÍÓÚÑ0-9][\w .,&'-]{1,60}?) te envi[oó] dinero/i) || [])[1] ||
+    (text.match(/(?:enviaste|le enviaste)(?: dinero)? a ([\w .,&'-]{2,60}?)(?: Estos| Cantidad|$)/i) || [])[1] ||
+    (text.match(/you sent \$?[\d,.]+ to ([\w .,&'-]{2,60}?)(?: Here| Amount|$)/i) || [])[1] ||
+    pick("comerciante", "merchant", "destinatario", "recipient", "para", "beneficiario", "de ", "from", "descripción", "description") ||
+    (subject.match(/\b(?:con|with|en|at|to|a)\s+([^$]{2,60}?)\s*$/i) || [])[1] ||
+    subject;
+  name = String(name).replace(/\s+/g, " ").trim().slice(0, 80);
+  const mask = ((raw.match(/(?:termina en|ending in)\s*\(?(?:…|\.\.\.)?\s*(\d{4})/i) || raw.match(/\((?:…|\.\.\.)(\d{4})\)/) || [])[1]) || null;
+  const ref = pick("número de transacción", "numero de transaccion", "transaction number", "confirmation", "confirmación");
+  const date = parseFecha(pick("se envió en", "fecha", "date", "enviado", "sent on")) || today(new Date(it.date || Date.now()));
+  return {
+    id: "e_" + String(ref || it.id).replace(/[^\w-]/g, "").slice(0, 40),
+    date, amount: r2(isIn ? amount : -amount), name, merchant: name, mask,
+    note: undefined, source: "correo", pending: false,
+  };
+}
+
+async function ingestEmails(env, items) {
+  const s = await settings(env);
+  const txs = await getJ(env, "tx", []);
+  const ids = new Set(txs.map((t) => t.id));
+  const masks = (s.accountMasks || []).filter(Boolean);
+  const fresh = [];
+  let skipped = 0;
+  for (const it of items.slice(0, 100)) {
+    const t = parseAlert(it);
+    if (!t) { skipped++; continue; }
+    if (ids.has(t.id) || ids.has("e_" + String(it.id).replace(/[^\w-]/g, ""))) { skipped++; continue; }
+    if (t.mask && masks.length && !masks.includes(t.mask)) { skipped++; continue; } // otra cuenta
+    if (t.date < (s.bankFrom || "2026-12-14")) { skipped++; continue; }
+    autoTag(t, s);
+    txs.unshift(t);
+    ids.add(t.id);
+    fresh.push(t);
+  }
+  if (fresh.length && s.telegram && s.telegram.chat_id) {
+    for (const t of fresh) { try { await tgAnnounce(env, s, t, null); } catch (e) {} }
+  }
+  txs.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  await putJ(env, "tx", txs);
+  s.lastEmail = new Date().toISOString();
+  await putJ(env, "settings", s);
+  return { added: fresh.length, skipped };
+}
+
 // ---------------------------------------------------------------- Telegram
 // Bot gratis: avisa cada movimiento, pregunta los desconocidos con botones y aprende.
 async function tg(s, method, body) {
@@ -310,6 +400,7 @@ function tagKeyboard(s, t) {
     rows.push(tags.slice(i, i + 3).map((x) => ({ text: `${em(x.id)} ${x.id}`, callback_data: `t|${s.tags.indexOf(x)}|${t.id}`.slice(0, 64) })));
   }
   if (t.amount >= 0) rows.unshift(s.clients.map((c, i) => ({ text: `💰 ${c}`, callback_data: `c|${i}|${t.id}`.slice(0, 64) })));
+  rows.push([{ text: "🚫 No es de Lion (ignorar)", callback_data: `x|0|${t.id}`.slice(0, 64) }]);
   return { inline_keyboard: rows };
 }
 
@@ -387,7 +478,7 @@ function applyTag(s, txs, t, tag, client) {
 async function tgWebhook(req, env, u) {
   const s = await settings(env);
   if (!s.telegram || !s.telegram.token) return new Response("no");
-  if (req.headers.get("x-telegram-bot-api-secret-token") !== s.telegram.secret) return new Response("no", { status: 403 });
+  if (!same(req.headers.get("x-telegram-bot-api-secret-token"), s.telegram.secret)) return new Response("no", { status: 403 });
   u = u || {};
   const chatOk = (id) => s.telegram.chat_id && String(id) === String(s.telegram.chat_id);
 
@@ -418,6 +509,14 @@ async function tgWebhook(req, env, u) {
       }
       await tg(s, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, parse_mode: "HTML", text: `🧠 Listo. Desde ahora <b>${esc(who(t))}</b> va solo a <b>${esc(t.tag)}</b>.` });
       await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Aprendido" });
+      return new Response("ok");
+    }
+    if (kind === "x") {
+      const i = txs.indexOf(t);
+      if (i >= 0) txs.splice(i, 1);
+      await putJ(env, "tx", txs);
+      await tg(s, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, parse_mode: "HTML", text: `🚫 Ignorado: ${esc(who(t))} ${money(Math.abs(t.amount))} (no es de Lion)` });
+      await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Ignorado" });
       return new Response("ok");
     }
     if (kind === "n") {
@@ -511,7 +610,7 @@ async function tgWebhook(req, env, u) {
     return new Response("ok");
   }
   if (cmd === "/pendientes") {
-    const pend = txs.filter((t) => t.asked || (!t.manualTag && t.auto !== "regla" && t.source === "plaid")).slice(0, 8);
+    const pend = txs.filter((t) => t.asked || (!t.manualTag && t.auto !== "regla" && t.source !== "manual")).slice(0, 8);
     if (!pend.length) { await say("✅ No hay nada pendiente. Todo está etiquetado."); return new Response("ok"); }
     await say(`❓ Tengo <b>${pend.length}</b> sin explicar. Te los mando:`);
     for (const t of pend) {
@@ -726,12 +825,18 @@ async function handle(req, env) {
   if (p.startsWith("/plaid-hook/") && req.method === "POST") {
     // Plaid avisa que hay movimientos nuevos: se sincroniza enseguida (la ruta lleva una clave secreta)
     const s = await settings(env);
-    if (!s.hookKey || p !== "/plaid-hook/" + s.hookKey) return new Response("no", { status: 403 });
+    if (!s.hookKey || !same(p.slice(12), s.hookKey)) return new Response("no", { status: 403 });
     const h = body;
     if (h && (h.webhook_code === "SYNC_UPDATES_AVAILABLE" || h.webhook_type === "TRANSACTIONS")) {
       try { await syncAll(env); } catch (e) {}
     }
     return json(req, { ok: true });
+  }
+
+  if (p.startsWith("/ingest/") && req.method === "POST") {
+    const s = await settings(env);
+    if (!s.ingestKey || !same(p.slice(8), s.ingestKey)) return new Response("no", { status: 403 });
+    return json(req, await ingestEmails(env, Array.isArray(body.items) ? body.items : []));
   }
 
   if (p === "/setup" && req.method === "POST") {
@@ -746,10 +851,36 @@ async function handle(req, env) {
   if (p === "/login" && req.method === "POST") {
     const auth = await getJ(env, "auth", null);
     if (!auth) return fail(req, 409, "setup", "Primero crea la contraseña");
+    // Candado contra quien intente adivinar la contraseña:
+    // 5 intentos malos desde una conexión = 15 min bloqueada; 20 en total en una hora = todo bloqueado 1 hora.
+    const ip = req.headers.get("cf-connecting-ip") || "?";
+    const now = Date.now();
+    const lock = await getJ(env, "lock", { ips: {}, all: [] });
+    lock.all = (lock.all || []).filter((t) => now - t < 3600e3);
+    const mine = ((lock.ips || {})[ip] || []).filter((t) => now - t < 900e3);
+    if (lock.all.length >= 20 || mine.length >= 5) {
+      return fail(req, 429, "locked", "Demasiados intentos. Espera un rato y vuelve a probar.");
+    }
     const salt = Uint8Array.from(atob(auth.salt), (c) => c.charCodeAt(0));
-    if ((await pbkdf2(body.password || "", salt)) !== auth.hash) {
-      await new Promise((r) => setTimeout(r, 600));
+    if (!same(await pbkdf2(String(body.password || "").slice(0, 200), salt), auth.hash)) {
+      mine.push(now); lock.all.push(now);
+      lock.ips = Object.fromEntries(Object.entries(lock.ips || {}).map(([k, v]) => [k, v.filter((t) => now - t < 900e3)]).filter(([, v]) => v.length));
+      lock.ips[ip] = mine;
+      await putJ(env, "lock", lock);
+      if (lock.all.length === 5 || lock.all.length === 20) {
+        const s = await settings(env);
+        if (s.telegram && s.telegram.chat_id) {
+          try { await tg(s, "sendMessage", { chat_id: s.telegram.chat_id, text: `🚨 Alguien puso mal la contraseña del panel ${lock.all.length} veces en la última hora.${lock.all.length >= 20 ? " Lo bloqueé por 1 hora." : ""} Si no fuiste tú, cambia la contraseña.` }); } catch (e) {}
+        }
+      }
+      await new Promise((r) => setTimeout(r, 800));
       return fail(req, 401, "bad_password", "Contraseña incorrecta");
+    }
+    if (mine.length) { delete lock.ips[ip]; await putJ(env, "lock", lock); }
+    const s = await settings(env);
+    if (s.telegram && s.telegram.chat_id) {
+      const where = [req.cf && req.cf.city, req.cf && req.cf.country].filter(Boolean).join(", ");
+      try { await tg(s, "sendMessage", { chat_id: s.telegram.chat_id, text: `🔐 Entraron al panel de cuentas${where ? " desde " + where : ""}. Si no fuiste tú, cambia la contraseña ya (Ajustes).` }); } catch (e) {}
     }
     return json(req, { token: await makeToken(auth) });
   }
@@ -820,8 +951,16 @@ async function handle(req, env) {
       return json(req, { settings: publicSettings(s) });
     }
 
+    if (p === "/email" && req.method === "POST") {
+      const s = await settings(env);
+      if (!s.ingestKey || body.rotate) s.ingestKey = b64url(rnd(18));
+      if (Array.isArray(body.masks)) s.accountMasks = body.masks.map((m) => String(m).replace(/\D/g, "").slice(-4)).filter((m) => m.length === 4);
+      await putJ(env, "settings", s);
+      return json(req, { settings: publicSettings(s), ingestUrl: url.origin + "/ingest/" + s.ingestKey });
+    }
+
     if (p === "/password" && req.method === "POST") {
-      if (!body.password || body.password.length < 8) return fail(req, 400, "weak", "Mínimo 8 caracteres");
+      if (!body.password || body.password.length < 10) return fail(req, 400, "weak", "Mínimo 10 caracteres");
       const salt = rnd();
       const auth = { salt: b64(salt), hash: await pbkdf2(body.password, salt), key: b64(rnd(32)) };
       await putJ(env, "auth", auth);
