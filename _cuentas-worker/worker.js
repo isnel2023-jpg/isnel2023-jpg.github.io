@@ -639,7 +639,7 @@ async function tgWebhook(req, env, u) {
     const store = await getJ(env, "plaid", { items: [] });
     const accs = store.items.flatMap((i) => i.accounts || []);
     if (!accs.length) { await say("Todavía no hay banco conectado."); return new Response("ok"); }
-    await say(accs.map((a) => `🏦 ${esc(a.name)} ••${esc(a.mask || "")}: <b>${money(a.available ?? a.current)}</b> disponible${a.available != null && a.current != null && a.available !== a.current ? ` <i>(${money(a.current)} con lo pendiente)</i>` : ""}`).join("\n"));
+    await say(accs.map((a) => `🏦 ${esc(a.name)} ••${esc(a.mask || "")}: <b>${money(a.available ?? a.current)}</b> disponible${a.available != null && a.current != null && a.available !== a.current ? ` <i>(${money(a.current)} sin descontar lo pendiente)</i>` : ""}`).join("\n"));
     return new Response("ok");
   }
   if (cmd === "/pendientes") {
