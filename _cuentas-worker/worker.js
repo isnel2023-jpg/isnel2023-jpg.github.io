@@ -377,7 +377,7 @@ function parseAlert(it) {
     (text.match(/(?:enviaste|le enviaste)(?: dinero)? a ([\w .,&'-]{2,60}?)(?: Estos| Cantidad|$)/i) || [])[1] ||
     (text.match(/you sent \$?[\d,.]+ to ([\w .,&'-]{2,60}?)(?: Here| Amount|$)/i) || [])[1] ||
     pick("comerciante", "merchant", "destinatario", "recipient", "para", "beneficiario", "de ", "from", "descripción", "description") ||
-    (subject.match(/\b(?:con|with|en|at|to|a)\s+([^$]{2,60}?)\s*$/i) || [])[1] ||
+    (subject.match(/.*\b(?:con|with|en|at|to|a)\s+([^$]{2,60}?)\s*$/i) || [])[1] ||
     subject;
   name = String(name).replace(/\s+/g, " ").trim().slice(0, 80);
   const mask = ((raw.match(/(?:termina en|ending in)\s*\(?(?:…|\.\.\.)?\s*(\d{4})/i) || raw.match(/\((?:…|\.\.\.)(\d{4})\)/) || [])[1]) || null;
@@ -408,9 +408,14 @@ async function ingestEmails(env, items) {
     const t = parseAlert(it);
     if (!t) { skipped++; continue; }
     if (ids.has(t.id) || ids.has("e_" + String(it.id).replace(/[^\w-]/g, ""))) { skipped++; continue; }
-    if (t.mask && masks.length && !masks.includes(t.mask)) { skipped++; continue; } // otra cuenta
+    // solo cuenta correos que digan claramente que son de la cuenta de Lion (los Zelle sin cuenta los trae Plaid)
+    if (masks.length && (!t.mask || !masks.includes(t.mask))) { skipped++; continue; }
+    // avisos de saldo, resumen o estado de cuenta no son movimientos
+    if (/balance|saldo|summary|resumen|statement|estado de cuenta|scheduled|programad|overdrawn|sobregir|hold|retenci|not enough|insufficient|fondos insuficientes|submitted|recibimos tu dep/i.test(String(it.subject || ""))) { skipped++; continue; }
     if (t.date < (s.bankFrom || "2026-12-14")) { skipped++; continue; }
     if (txs.some((x) => x.source === "plaid" && !x.emailId && sameMove(x, t))) { skipped++; continue; } // Plaid ya lo trajo
+    // dos alertas del mismo movimiento (ej. retiro en cajero + compra con tarjeta): mismo monto el mismo día
+    if (txs.some((x) => x.source === "correo" && x.amount === t.amount && x.date === t.date)) { skipped++; continue; }
     autoTag(t, s);
     txs.unshift(t);
     ids.add(t.id);
