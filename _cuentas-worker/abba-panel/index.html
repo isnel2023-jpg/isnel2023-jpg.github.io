@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ABBA Cuentas</title>
+<meta name="robots" content="noindex,nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.plaid.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:; connect-src https://abba-cuentas.lionsystems.workers.dev https://*.plaid.com; frame-src https://cdn.plaid.com https://*.plaid.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#140A0D">
+<link rel="icon" href="icono.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="app.css?v=2">
+<link rel="stylesheet" href="abba.css?v=1">
+</head>
+<body>
+<div class="aurora" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<div class="grain" aria-hidden="true"></div>
+
+<!-- Entrada -->
+<section id="gate" class="gate" hidden>
+  <div class="gate-card">
+    <img src="logo.svg" alt="ABBA Roses" class="abba-logo">
+    <div class="kicker">ABBA Roses · Miami y Houston</div>
+    <h1>ABBA <em>Cuentas</em></h1>
+    <p id="gateMsg">Tu plata, clara y en automático.</p>
+    <form id="gateForm" autocomplete="on">
+      <input type="password" id="gatePass" placeholder="Contraseña" autocomplete="current-password" required minlength="8">
+      <input type="password" id="gatePass2" placeholder="Repite la contraseña" autocomplete="new-password" minlength="8" hidden>
+      <button class="btn gold" type="submit" id="gateBtn">Entrar</button>
+    </form>
+    <div class="err" id="gateErr"></div>
+  </div>
+</section>
+
+<!-- App -->
+<div id="app" hidden>
+  <header class="top">
+    <div class="brand">
+      <img src="icono.svg" alt="">
+      <div><b>ABBA <em>Cuentas</em></b><span id="syncInfo">—</span></div>
+    </div>
+    <nav class="tabs" id="tabs">
+      <button data-tab="resumen" class="on">Resumen</button>
+      <button data-tab="movs">Movimientos <i id="pendBadge" hidden></i></button>
+      <button data-tab="etiquetas">Etiquetas</button>
+      <button data-tab="ordenes">Órdenes</button>
+      <button data-tab="reportes">Reportes</button>
+      <button data-tab="ajustes">Ajustes</button>
+    </nav>
+    <div class="top-actions">
+      <button class="icon-btn" id="btnAdd" title="Anotar a mano">＋</button>
+      <button class="icon-btn" id="btnSync" title="Revisar el banco ahora">↻</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- RESUMEN -->
+    <section data-view="resumen" class="view on">
+      <div class="period">
+        <div class="seg" id="seg">
+          <button data-p="week" class="on">Semana</button>
+          <button data-p="month">Mes</button>
+          <button data-p="year">Año</button>
+        </div>
+        <div class="nav-per">
+          <button class="icon-btn sm" id="prevP">‹</button>
+          <b id="perLabel">—</b>
+          <button class="icon-btn sm" id="nextP">›</button>
+        </div>
+      </div>
+
+      <div class="card cutoff" id="cutoffCard" hidden style="margin-bottom:14px;font-size:.9rem"></div>
+      <div class="hero">
+        <div class="hero-main card glow">
+          <div class="kicker" id="heroKicker">Ganancia</div>
+          <div class="big" id="heroNet">$0</div>
+          <div class="delta" id="heroDelta"></div>
+          <div class="hero-split">
+            <div><span class="dot in"></span>Entró <b id="heroIn">$0</b></div>
+            <div><span class="dot out"></span>Salió <b id="heroOut">$0</b></div>
+          </div>
+          <div class="ratio"><i id="ratioBar"></i></div>
+          <div class="ratio-lab" id="ratioLab"></div>
+        </div>
+        <div class="hero-side">
+          <div class="card mini bank">
+            <div class="kicker">Disponible en el banco</div>
+            <div class="mid" id="bankBal">—</div>
+            <div class="sub" id="bankSub">Conecta tu banco en Ajustes</div>
+          </div>
+          <div class="card mini">
+            <div class="kicker">Por explicar</div>
+            <div class="mid" id="pendCount">0</div>
+            <div class="sub">gastos que el bot te está preguntando</div>
+          </div>
+          <div class="card mini">
+            <div class="kicker">Gasto más grande</div>
+            <div class="mid sm" id="topExp">—</div>
+            <div class="sub" id="topExpSub"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <div class="card">
+          <div class="card-h"><h3>Entra vs. sale</h3><span class="leg"><i class="in"></i>Entró <i class="out"></i>Salió</span></div>
+          <div id="chartBars" class="chart"></div>
+        </div>
+        <div class="card">
+          <div class="card-h"><h3>¿En qué se fue la plata?</h3></div>
+          <div class="donut-wrap">
+            <div id="donut" class="donut"></div>
+            <ul id="donutLeg" class="dleg"></ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <div class="card">
+          <div class="card-h"><h3>Lo que entró por ciudad</h3></div>
+          <div id="clientBars"></div>
+        </div>
+        <div class="card">
+          <div class="card-h"><h3>Últimos movimientos</h3><button class="link" data-goto="movs">Ver todos →</button></div>
+          <ul id="lastTx" class="txlist compact"></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- MOVIMIENTOS -->
+    <section data-view="movs" class="view">
+      <div class="toolbar">
+        <input type="search" id="q" placeholder="Buscar: orden, nombre, etiqueta…">
+        <div class="chips" id="tagChips"></div>
+      </div>
+      <ul id="txList" class="txlist"></ul>
+      <div class="empty" id="txEmpty" hidden>No hay movimientos con ese filtro.</div>
+    </section>
+
+    <!-- ETIQUETAS -->
+    <section data-view="etiquetas" class="view">
+      <div class="card-h page"><h2>Cuánto se va en cada cosa</h2><span class="muted" id="tagMonthLab"></span></div>
+      <div class="tagcards" id="tagCards"></div>
+      <div class="card">
+        <div class="card-h"><h3>🧠 Lo que ya se etiqueta solo</h3><span class="muted">El bot aprende cuando marcas lo mismo dos veces.</span></div>
+        <ul class="rules" id="rules"></ul>
+        <form class="rule-add" id="ruleForm">
+          <input id="ruleMatch" placeholder="Si dice… (ej: michaels)">
+          <input id="ruleAmount" type="number" step="0.01" placeholder="o vale $ (ej: 450)">
+          <select id="ruleTag"></select>
+          <button class="btn" type="submit">Agregar regla</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- CLIENTES / ÓRDENES -->
+    <section data-view="ordenes" class="view">
+      <div class="card-h page"><h2>Órdenes</h2><span class="muted">Vienen solas de las hojas de Miami y Houston</span></div>
+      <div class="clientcards" id="orderCards"></div>
+      <div class="card" style="margin-bottom:18px">
+        <div class="card-h"><h3>💵 Por cobrar</h3></div>
+        <div id="dueTable" class="table-wrap"></div>
+      </div>
+      <div class="card" style="margin-bottom:18px">
+        <div class="card-h"><h3>Últimas órdenes</h3></div>
+        <div id="ordersTable" class="table-wrap"></div>
+      </div>
+      <div class="card-h page"><h2>Lo que entró</h2><span class="muted">Pagos vistos en el banco, por ciudad</span></div>
+      <div class="clientcards" id="clientCards"></div>
+      <div class="card">
+        <div class="card-h"><h3>Últimos pagos</h3></div>
+        <div id="weeksTable" class="table-wrap"></div>
+      </div>
+    </section>
+
+    <!-- REPORTES -->
+    <section data-view="reportes" class="view">
+      <div class="card-h page"><h2>Reportes</h2>
+        <div class="row-btns">
+          <button class="btn" id="mkWeek">Reporte de esta semana</button>
+          <button class="btn" id="mkMonth">Cierre de este mes</button>
+        </div>
+      </div>
+      <p class="muted">Llegan solos a tu Telegram: cada sábado a las 8 p.m., con el cuadre, y el día 1 de cada mes.</p>
+      <div id="reports" class="reports"></div>
+    </section>
+
+    <!-- AJUSTES -->
+    <section data-view="ajustes" class="view">
+      <div class="settings">
+        <div class="card step" id="stTelegram">
+          <div class="step-n">1</div>
+          <h3>Telegram</h3>
+          <p class="muted">Te avisa cada gasto y te pregunta los que no conoce.</p>
+          <div id="tgBody"></div>
+        </div>
+        <div class="card step" id="stEmail">
+          <div class="step-n">2</div>
+          <h3>Correos y órdenes</h3>
+          <p class="muted">Lee las alertas del banco y de Square que llegan a tu Gmail, y las hojas de órdenes. Solo lee, no cambia nada.</p>
+          <div id="emailBody"></div>
+        </div>
+        <div class="card step" id="stPlaid">
+          <div class="step-n">3</div>
+          <h3>Banco (Plaid)</h3>
+          <p class="muted">Lee la cuenta directo del banco; no puede mover plata. La dueña de la cuenta entra con su propio usuario.</p>
+          <div id="plaidBody"></div>
+        </div>
+        <div class="card step">
+          <div class="step-n">4</div>
+          <h3>Contraseña</h3>
+          <form id="passForm" class="stack">
+            <input type="password" id="newPass" placeholder="Nueva contraseña (mín. 10)" minlength="10" autocomplete="new-password">
+            <button class="btn" type="submit">Cambiar</button>
+          </form>
+          <button class="link" id="logout">Cerrar sesión</button>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Selector de etiqueta -->
+<div class="pop" id="tagPop" hidden></div>
+
+<!-- Anotar a mano -->
+<dialog id="addDlg" class="dlg">
+  <form method="dialog" id="addForm">
+    <h3>Anotar a mano</h3>
+    <div class="seg two" id="addKind">
+      <button type="button" data-k="out" class="on">Gasto</button>
+      <button type="button" data-k="in">Ingreso</button>
+    </div>
+    <label>Monto<input id="addAmount" type="number" step="0.01" min="0" required placeholder="0.00"></label>
+    <label>Qué fue<input id="addName" required placeholder="Ej: Cintas, Gasolina…"></label>
+    <label>Fecha<input id="addDate" type="date" required></label>
+    <label id="addTagL">Etiqueta<select id="addTag"></select></label>
+    <div id="addIncome" hidden>
+      <label>Ciudad<select id="addClient"></select></label>
+      <div class="two-col">
+        <label>Órdenes<input id="addOrders" type="number" min="0" placeholder="opcional"></label>
+        <label>Ventas $<input id="addSales" type="number" step="0.01" min="0" placeholder="opcional"></label>
+      </div>
+    </div>
+    <div class="dlg-btns">
+      <button type="button" class="btn ghost" id="addCancel">Cancelar</button>
+      <button type="submit" class="btn gold" value="ok">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast"></div>
+
+<script src="config.js?v=1"></script>
+<script src="app.js?v=10"></script>
+</body>
+</html>

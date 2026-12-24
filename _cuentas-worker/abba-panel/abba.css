@@ -1,0 +1,10 @@
+/* ABBA Cuentas: palo de rosa sobre vino oscuro. Lo demás viene de app.css (copia de cuentas/app.css) */
+:root{--bg:#140A0D;--card:rgba(40,20,26,.62);--card2:rgba(54,28,35,.7);--gold:#EFB9BC;--gold2:#FBE3E2;--pink:#FF7D97;--violet:#D98BA0;--mute:#A68C91;--txt:#FFF6F4;--txt2:#E2CDCC}
+.aurora i:nth-child(1){background:radial-gradient(circle,#8E1F3C 0,transparent 65%)}
+.aurora i:nth-child(2){background:radial-gradient(circle,#E3888F 0,transparent 62%)}
+.aurora i:nth-child(3){background:radial-gradient(circle,#5E1730 0,transparent 62%)}
+.aurora i:nth-child(4){background:radial-gradient(circle,#E8B9A0 0,transparent 60%)}
+.btn.gold{background:linear-gradient(120deg,#FBE3E2,#EFB9BC 45%,#E3808F);color:#2B0E16;box-shadow:0 10px 30px rgba(227,128,143,.3)}
+.btn.gold:hover{box-shadow:0 14px 40px rgba(227,128,143,.45)}
+.gate-logo,.abba-logo{display:block;margin:0 auto 18px}
+.abba-logo{width:190px;height:auto;filter:invert(1) brightness(1.6)}
