@@ -338,13 +338,25 @@ function fromPlaid(t) {
   };
 }
 
+// Plaid, el cron, el panel y el webhook pueden pedir sincronizar a la vez: uno solo trabaja, los demás esperan su turno
 async function syncAll(env, opts = {}) {
+  const lock = await getJ(env, "syncing", null);
+  if (lock && Date.now() - lock.at < 90e3) return { added: 0, modified: 0, removed: 0, busy: true };
+  const me = { at: Date.now(), id: Math.random().toString(36).slice(2) };
+  await putJ(env, "syncing", me);
+  await new Promise((r) => setTimeout(r, 250)); // si dos empezaron a la vez, gana el último que escribió
+  const won = await getJ(env, "syncing", null);
+  if (!won || won.id !== me.id) return { added: 0, modified: 0, removed: 0, busy: true };
+  try { return await syncAllInner(env, opts); } finally { try { await putJ(env, "syncing", { at: 0 }); } catch (e) {} }
+}
+async function syncAllInner(env, opts = {}) {
   const s = await settings(env);
   const store = await getJ(env, "plaid", { items: [] });
   if (!store.items.length) return { added: 0, modified: 0, removed: 0 };
   let txs = await getJ(env, "tx", []);
   const byId = new Map(txs.map((t) => [t.id, t]));
   const fresh = []; // movimientos nuevos para avisar por Telegram
+  const removedIds = new Set();
   let added = 0, modified = 0, removed = 0;
   for (const item of store.items) {
     const quiet = !item.cursor || opts.quiet; // la primera descarga trae el historial: no se avisa
@@ -355,15 +367,22 @@ async function syncAll(env, opts = {}) {
       const r = await plaid(s, "/transactions/sync", { access_token: item.access_token, cursor: item.cursor || undefined, count: 500 });
       for (const t of r.removed) {
         const id = "p_" + t.transaction_id;
-        if (byId.has(id)) { removedNow.set(id, byId.get(id)); byId.delete(id); removed++; }
+        if (byId.has(id)) { removedNow.set(id, byId.get(id)); byId.delete(id); removedIds.add(id); removed++; }
       }
       for (const t of r.added.concat(r.modified)) {
         const n = fromPlaid(t);
         // lo anterior a bankFrom ya está en el libro (importado): no se duplica
         if (n.date < (s.bankFrom || B.bankFrom)) continue;
         // cuando un pendiente se confirma, Plaid le cambia el id: se hereda lo que ya tenía
-        const old = byId.get(n.id) || (n.pendingId && (byId.get(n.pendingId) || removedNow.get(n.pendingId)));
-        if (n.pendingId && byId.has(n.pendingId)) { byId.delete(n.pendingId); removed++; }
+        let old = byId.get(n.id) || (n.pendingId && (byId.get(n.pendingId) || removedNow.get(n.pendingId)));
+        // a veces el banco confirma un pendiente sin decir cuál era: mismo monto, mismo nombre, pocos días
+        if (!old && !n.pending) {
+          const same = (x) => x.pending && x.source === "plaid" && Math.abs(x.amount - n.amount) < 0.005 && Math.abs(dayN(x.date) - dayN(n.date)) <= 5
+            && String(x.name || "").toLowerCase().slice(0, 12) === String(n.name || "").toLowerCase().slice(0, 12);
+          old = [...removedNow.values()].find(same) || [...byId.values()].find(same) || null;
+          if (old && byId.get(old.id) === old) { byId.delete(old.id); removedIds.add(old.id); removed++; }
+        }
+        if (n.pendingId && byId.has(n.pendingId)) { byId.delete(n.pendingId); removedIds.add(n.pendingId); removed++; }
         if (old) {
           for (const k of ["tag", "client", "note", "orders", "sales", "manualTag", "auto", "notified", "asked", "splits", "emailId", "depAlert", "zelleMail", "zelleLion", "order"]) if (old[k] !== undefined) n[k] = old[k];
           if (CUT && old.date < CUT && n.date >= CUT) n.date = old.date; // sigue en el periodo cerrado
@@ -375,7 +394,7 @@ async function syncAll(env, opts = {}) {
           if (mail) {
             for (const k of ["tag", "client", "note", "orders", "sales", "manualTag", "auto", "notified", "asked", "splits", "depAlert", "zelleMail", "zelleLion", "order"]) if (mail[k] !== undefined) n[k] = mail[k];
             n.emailId = mail.id;
-            byId.delete(mail.id);
+            byId.delete(mail.id); removedIds.add(mail.id);
             if (!n.manualTag) autoTag(n, s);
             modified++;
           } else {
@@ -402,15 +421,37 @@ async function syncAll(env, opts = {}) {
   }
   txs = [...byId.values()].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   store.lastSync = new Date().toISOString();
+  // lo que alguien etiquetó o llegó por correo mientras se sincronizaba no se pierde
+  {
+    const latest = await getJ(env, "tx", []);
+    const mine = new Map(txs.map((t) => [t.id, t]));
+    const gone = new Set([...removedIds]);
+    for (const x of latest) {
+      const t = mine.get(x.id) || txs.find((y) => y.pendingId === x.id || y.emailId === x.id);
+      if (!t) { if (!gone.has(x.id)) txs.push(x); continue; }
+      if (x.manualTag && (!t.manualTag || x.tag !== t.tag || x.client !== t.client)) {
+        for (const k of ["tag", "client", "note", "splits", "order", "manualTag"]) { if (x[k] !== undefined) t[k] = x[k]; else delete t[k]; }
+        delete t.auto; delete t.asked;
+      }
+    }
+    txs.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  }
+  // se guarda antes de avisar, para que otra sincronización no los vea como nuevos
+  await putJ(env, "tx", txs);
+  await putJ(env, "plaid", store);
   if (fresh.length && s.telegram && s.telegram.chat_id) {
     const orders = B.orders ? await getJ(env, "orders", []) : null;
     const balance = store.items.flatMap((i) => i.accounts || []).reduce((a, x) => a + (x.available ?? x.current ?? 0), 0);
     for (const t of fresh) {
+      if (!(await claimAnnounce(env, t))) continue;
       try { await tgAnnounce(env, s, t, balance, txs, orders); } catch (e) {}
     }
+    // solo se marca "avisado/preguntado" sobre lo último guardado, sin pisar etiquetas puestas mientras tanto
+    const now = await getJ(env, "tx", []);
+    const flags = new Map(fresh.map((t) => [t.id, t]));
+    for (const x of now) { const f = flags.get(x.id); if (f) { if (f.notified) x.notified = true; if (f.asked && !x.manualTag) x.asked = true; } }
+    await putJ(env, "tx", now);
   }
-  await putJ(env, "tx", txs);
-  await putJ(env, "plaid", store);
   return { added, modified, removed, notified: fresh.length };
 }
 
@@ -633,7 +674,7 @@ async function ingestEmails(env, items) {
     fresh.push(t);
   }
   if (fresh.length && s.telegram && s.telegram.chat_id) {
-    for (const t of fresh) { try { await tgAnnounce(env, s, t, null, txs, orders); } catch (e) {} }
+    for (const t of fresh) { if (!(await claimAnnounce(env, t))) continue; try { await tgAnnounce(env, s, t, null, txs, orders); } catch (e) {} }
   }
   txs.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   await putJ(env, "tx", txs);
@@ -716,6 +757,34 @@ function tagKeyboard(s, t, all, txs, orders) {
   }
   rows.push([{ text: `🚫 No es de ${B.short} (ignorar)`, callback_data: `x|0|${t.id}`.slice(0, 64) }]);
   return { inline_keyboard: rows };
+}
+
+// Cada movimiento se avisa una sola vez, aunque dos sincronizaciones lo vean a la vez
+async function claimAnnounce(env, t) {
+  const sent = await getJ(env, "sent", {});
+  const keys = [t.id, t.pendingId, t.emailId].filter(Boolean);
+  if (keys.some((k) => sent[k])) return false;
+  const now = Date.now() + Math.random(); // marca única de esta sincronización
+  for (const k of keys) sent[k] = now;
+  for (const [k, v] of Object.entries(sent)) if (Date.now() - v > 15 * 864e5) delete sent[k];
+  await putJ(env, "sent", sent);
+  await new Promise((r) => setTimeout(r, 150));
+  const check = await getJ(env, "sent", {});
+  return check[keys[0]] === now;
+}
+
+// Cuando alguien etiqueta, a los demás se les cierra la pregunta y ven quién lo hizo
+async function closeAsks(env, s, t, by, skipChat, skipMsg) {
+  const asks = await getJ(env, "asks", {});
+  const ids = new Set([t.id, t.pendingId, t.emailId, t.depAlert, t.zelleMail].filter(Boolean));
+  const label = t.order ? `Orden ${t.order}` : t.splits && t.splits.length ? t.splits.map((p) => p.tag).join(" + ") : (t.client || t.tag || "");
+  const text = `${em(t.tag)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</b> ${esc(who(t))} → <b>${esc(label)}</b> ✅\n<i>Lo etiquetó ${esc(by || "otra persona")}</i>`;
+  for (const [k, v] of Object.entries(asks)) {
+    if (!ids.has(v)) continue;
+    const [c, mid] = k.split(":");
+    if (!mid || (String(c) === String(skipChat) && String(mid) === String(skipMsg))) continue;
+    try { await tg(s, "editMessageText", { chat_id: c, message_id: Number(mid), parse_mode: "HTML", text, reply_markup: { inline_keyboard: [] } }); } catch (e) {}
+  }
 }
 
 async function tgAnnounce(env, s, t, balance, txsForKb, orders) {
@@ -829,6 +898,7 @@ async function tgWebhook(req, env, u) {
       await tg(s, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, parse_mode: "HTML", text: orderDone(t, o),
         reply_markup: { inline_keyboard: t.source === "square" ? [] : [[{ text: "✏️ Cambiar", callback_data: `e|0|${t.id}`.slice(0, 64) }]] } });
       await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Guardado" });
+      await closeAsks(env, s, t, q.from && q.from.first_name, q.message.chat.id, q.message.message_id);
       return new Response("ok");
     }
     if (t.source === "square") { await tg(s, "answerCallbackQuery", { callback_query_id: q.id }); return new Response("ok"); }
@@ -907,6 +977,7 @@ Ej: <i>Salario Ana</i>, <i>Canva</i>, <i>Gasolina</i>`
     const extra = learned ? `\n🧠 Ya lo vi dos veces: desde ahora lo etiqueto solo.` : already || !canLearn(t) ? "" : `\n¿Lo etiqueto así siempre?`;
     await tg(s, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, parse_mode: "HTML", text: head + extra, reply_markup: kb });
     await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Guardado" });
+    await closeAsks(env, s, t, q.from && q.from.first_name, q.message.chat.id, q.message.message_id);
     return new Response("ok");
   }
 
@@ -944,6 +1015,7 @@ Ej: <i>Salario Ana</i>, <i>Canva</i>, <i>Gasolina</i>`
   const txs = await getJ(env, "tx", []);
   const orders = B.orders ? await getJ(env, "orders", []) : null;
   const say = (html, extra) => tg(s, "sendMessage", Object.assign({ chat_id: m.chat.id, parse_mode: "HTML", text: html }, extra || {}));
+  const byWho = (m.from && (m.from.first_name || m.from.username)) || "";
 
   // Respuesta a una pregunta: se guarda como nota y, si nombra una etiqueta, se etiqueta
   if (m.reply_to_message) {
@@ -962,6 +1034,7 @@ Ej: <i>Salario Ana</i>, <i>Canva</i>, <i>Gasolina</i>`
         await putJ(env, "tx", txs);
         await say(`🏷 Etiqueta nueva <b>${esc(tagObj.id)}</b> creada.
 ${em(tagObj.id)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</b> ${esc(who(t))} → <b>${esc(tagObj.id)}</b> ✅`);
+      await closeAsks(env, s, t, byWho);
       } else {
         const cname = name[0].toUpperCase() + name.slice(1);
         if (!s.clients.some((c) => c.toLowerCase() === cname.toLowerCase())) s.clients.push(cname);
@@ -970,6 +1043,7 @@ ${em(tagObj.id)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</
         await putJ(env, "settings", s);
         await putJ(env, "tx", txs);
         await say(`💰 <b>+${money(Math.abs(t.amount))}</b> → <b>${esc(real)}</b> ✅ (cliente nuevo guardado)`);
+      await closeAsks(env, s, t, byWho);
       }
       return new Response("ok");
     }
@@ -978,6 +1052,7 @@ ${em(tagObj.id)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</
       linkOrder(t, ord);
       await putJ(env, "tx", txs);
       await say(orderDone(t, ord));
+      await closeAsks(env, s, t, byWho);
       return new Response("ok");
     }
     if (t && t.source === "square") {
@@ -1000,6 +1075,7 @@ ${em(tagObj.id)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</
         await putJ(env, "tx", txs);
         await putJ(env, "settings", s);
         await say(`✂️ Dividido: <b>${esc(who(t))}</b> ${money(Math.abs(t.amount))}\n` + sp.map((p) => `${em(p.tag)} ${esc(p.tag)}: <b>${money(p.amount)}</b>`).join("\n"));
+      await closeAsks(env, s, t, byWho);
         return new Response("ok");
       }
       t.note = text;
@@ -1014,6 +1090,7 @@ ${em(tagObj.id)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</
       if (learned) await putJ(env, "settings", s);
       if (tag || client) {
         await say(`📝 Anotado: <b>${esc(who(t))}</b> ${money(Math.abs(t.amount))} → <b>${esc(client || tag.id)}</b>\n<i>"${esc(text)}"</i>${learned ? "\n🧠 Desde ahora lo etiqueto solo." : ""}`);
+      await closeAsks(env, s, t, byWho);
       } else {
         await say(`📝 Guardé la nota: <i>"${esc(text)}"</i>\n¿En qué etiqueta lo pongo?`, { reply_markup: tagKeyboard(s, t, false, txs, orders) });
       }
@@ -1280,7 +1357,7 @@ async function handle(req, env) {
     const s = await settings(env);
     if (!s.hookKey || !same(p.slice(12), s.hookKey)) return new Response("no", { status: 403 });
     const h = body;
-    if (h && (h.webhook_code === "SYNC_UPDATES_AVAILABLE" || h.webhook_type === "TRANSACTIONS")) {
+    if (h && h.webhook_code === "SYNC_UPDATES_AVAILABLE") {
       try { await syncAll(env); } catch (e) {}
     }
     return json(req, { ok: true });
