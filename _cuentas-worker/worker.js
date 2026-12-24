@@ -179,7 +179,14 @@ async function getJ(env, key, def) {
   const v = await env.DB.get(key, "json");
   return v == null ? def : v;
 }
-const putJ = (env, key, val) => env.DB.put(key, JSON.stringify(val));
+// KV acepta una escritura por segundo en la misma clave: si dice que no, se reintenta
+async function putJ(env, key, val) {
+  const body = JSON.stringify(val);
+  for (let i = 0; ; i++) {
+    try { return await env.DB.put(key, body); }
+    catch (e) { if (i >= 3) throw e; await new Promise((r) => setTimeout(r, 1100 * (i + 1))); }
+  }
+}
 
 async function pbkdf2(password, salt) {
   const k = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
@@ -338,16 +345,46 @@ function fromPlaid(t) {
   };
 }
 
-// Plaid, el cron, el panel y el webhook pueden pedir sincronizar a la vez: uno solo trabaja, los demás esperan su turno
-async function syncAll(env, opts = {}) {
+// Antes de guardar, se juntan los cambios que hicieron otros mientras tanto (etiquetas a mano, movimientos nuevos)
+async function mergeLatest(env, txs, removedIds) {
+  const latest = await getJ(env, "tx", []);
+  const mine = new Map(txs.map((t) => [t.id, t]));
+  const gone = removedIds || new Set();
+  for (const x of latest) {
+    const t = mine.get(x.id) || txs.find((y) => y.pendingId === x.id || y.emailId === x.id);
+    if (!t) { if (!gone.has(x.id)) txs.push(x); continue; }
+    if (x.manualTag && (!t.manualTag || x.tag !== t.tag || x.client !== t.client || x.order !== t.order)) {
+      for (const k of ["tag", "client", "note", "splits", "order", "manualTag", "tagBy"]) { if (x[k] !== undefined) t[k] = x[k]; else delete t[k]; }
+      delete t.auto; delete t.asked;
+    }
+  }
+  return txs.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+}
+
+// Plaid, el cron, el panel, el webhook y los correos pueden llegar a la vez: uno solo trabaja a la vez.
+// Si llega otro mientras tanto, queda anotado y el que está trabajando sincroniza otra vez al terminar.
+async function withLock(env, fn) {
   const lock = await getJ(env, "syncing", null);
-  if (lock && Date.now() - lock.at < 90e3) return { added: 0, modified: 0, removed: 0, busy: true };
+  if (lock && Date.now() - lock.at < 90e3) return null;
   const me = { at: Date.now(), id: Math.random().toString(36).slice(2) };
   await putJ(env, "syncing", me);
   await new Promise((r) => setTimeout(r, 250)); // si dos empezaron a la vez, gana el último que escribió
   const won = await getJ(env, "syncing", null);
-  if (!won || won.id !== me.id) return { added: 0, modified: 0, removed: 0, busy: true };
-  try { return await syncAllInner(env, opts); } finally { try { await putJ(env, "syncing", { at: 0 }); } catch (e) {} }
+  if (!won || won.id !== me.id) return null;
+  try { return await fn(); } finally { try { await putJ(env, "syncing", { at: 0 }); } catch (e) {} }
+}
+async function syncAll(env, opts = {}) {
+  const r = await withLock(env, async () => {
+    let res = await syncAllInner(env, opts);
+    for (let i = 0; i < 2 && (await getJ(env, "syncAgain", 0)); i++) {
+      await putJ(env, "syncAgain", 0);
+      res = await syncAllInner(env, opts);
+    }
+    return res;
+  });
+  if (r) return r;
+  try { await putJ(env, "syncAgain", Date.now()); } catch (e) {}
+  return { added: 0, modified: 0, removed: 0, busy: true };
 }
 async function syncAllInner(env, opts = {}) {
   const s = await settings(env);
@@ -376,11 +413,13 @@ async function syncAllInner(env, opts = {}) {
         // cuando un pendiente se confirma, Plaid le cambia el id: se hereda lo que ya tenía
         let old = byId.get(n.id) || (n.pendingId && (byId.get(n.pendingId) || removedNow.get(n.pendingId)));
         // a veces el banco confirma un pendiente sin decir cuál era: mismo monto, mismo nombre, pocos días
-        if (!old && !n.pending) {
-          const same = (x) => x.pending && x.source === "plaid" && Math.abs(x.amount - n.amount) < 0.005 && Math.abs(dayN(x.date) - dayN(n.date)) <= 5
-            && String(x.name || "").toLowerCase().slice(0, 12) === String(n.name || "").toLowerCase().slice(0, 12);
-          old = [...removedNow.values()].find(same) || [...byId.values()].find(same) || null;
-          if (old && byId.get(old.id) === old) { byId.delete(old.id); removedIds.add(old.id); removed++; }
+        if (!old && !n.pending && canLearn(n)) {
+          const nm = (x) => String(x.merchant || x.name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+          const same = (x) => x.pending && x.source === "plaid" && canLearn(x) && Math.abs(x.amount - n.amount) < 0.005 && Math.abs(dayN(x.date) - dayN(n.date)) <= 5
+            && nm(x) && nm(x) === nm(n);
+          // solo contra pendientes que Plaid quitó en esta misma tanda: dos compras iguales siguen siendo dos
+          old = [...removedNow.values()].find(same) || null;
+          if (old) removedNow.delete(old.id);
         }
         if (n.pendingId && byId.has(n.pendingId)) { byId.delete(n.pendingId); removedIds.add(n.pendingId); removed++; }
         if (old) {
@@ -422,34 +461,19 @@ async function syncAllInner(env, opts = {}) {
   txs = [...byId.values()].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   store.lastSync = new Date().toISOString();
   // lo que alguien etiquetó o llegó por correo mientras se sincronizaba no se pierde
-  {
-    const latest = await getJ(env, "tx", []);
-    const mine = new Map(txs.map((t) => [t.id, t]));
-    const gone = new Set([...removedIds]);
-    for (const x of latest) {
-      const t = mine.get(x.id) || txs.find((y) => y.pendingId === x.id || y.emailId === x.id);
-      if (!t) { if (!gone.has(x.id)) txs.push(x); continue; }
-      if (x.manualTag && (!t.manualTag || x.tag !== t.tag || x.client !== t.client)) {
-        for (const k of ["tag", "client", "note", "splits", "order", "manualTag"]) { if (x[k] !== undefined) t[k] = x[k]; else delete t[k]; }
-        delete t.auto; delete t.asked;
-      }
-    }
-    txs.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-  }
+  txs = await mergeLatest(env, txs, removedIds);
   // se guarda antes de avisar, para que otra sincronización no los vea como nuevos
   await putJ(env, "tx", txs);
   await putJ(env, "plaid", store);
+  for (const t of txs) if (t.retryTg && t.retryTg <= 3 && !t.notified && !fresh.some((x) => x.id === t.id)) fresh.push(t);
   if (fresh.length && s.telegram && s.telegram.chat_id) {
     const orders = B.orders ? await getJ(env, "orders", []) : null;
     const balance = store.items.flatMap((i) => i.accounts || []).reduce((a, x) => a + (x.available ?? x.current ?? 0), 0);
-    for (const t of fresh) {
-      if (!(await claimAnnounce(env, t))) continue;
-      try { await tgAnnounce(env, s, t, balance, txs, orders); } catch (e) {}
-    }
+    const failed = new Set((await announceAll(env, await claimAnnounce(env, fresh), (t) => tgAnnounce(env, s, t, balance, txs, orders))).map((t) => t.id));
     // solo se marca "avisado/preguntado" sobre lo último guardado, sin pisar etiquetas puestas mientras tanto
     const now = await getJ(env, "tx", []);
     const flags = new Map(fresh.map((t) => [t.id, t]));
-    for (const x of now) { const f = flags.get(x.id); if (f) { if (f.notified) x.notified = true; if (f.asked && !x.manualTag) x.asked = true; } }
+    for (const x of now) { const f = flags.get(x.id); if (f) { if (f.notified) x.notified = true; if (f.asked && !x.manualTag) x.asked = true; markRetry(x, failed); } }
     await putJ(env, "tx", now);
   }
   return { added, modified, removed, notified: fresh.length };
@@ -622,6 +646,10 @@ function orderStats(orders, from, to) {
 }
 
 async function ingestEmails(env, items) {
+  const r = await withLock(env, () => ingestInner(env, items));
+  return r || { busy: true };
+}
+async function ingestInner(env, items) {
   const s = await settings(env);
   const txs = await getJ(env, "tx", []);
   const orders = B.orders ? await getJ(env, "orders", []) : null;
@@ -673,11 +701,15 @@ async function ingestEmails(env, items) {
     ids.add(t.id);
     fresh.push(t);
   }
+  let saved = await mergeLatest(env, txs, null);
+  await putJ(env, "tx", saved);
   if (fresh.length && s.telegram && s.telegram.chat_id) {
-    for (const t of fresh) { if (!(await claimAnnounce(env, t))) continue; try { await tgAnnounce(env, s, t, null, txs, orders); } catch (e) {} }
+    const failed = new Set((await announceAll(env, await claimAnnounce(env, fresh), (t) => tgAnnounce(env, s, t, null, saved, orders))).map((t) => t.id));
+    const now = await getJ(env, "tx", []);
+    const flags = new Map(fresh.map((t) => [t.id, t]));
+    for (const x of now) { const f = flags.get(x.id); if (f) { if (f.notified) x.notified = true; if (f.asked && !x.manualTag) x.asked = true; markRetry(x, failed); } }
+    await putJ(env, "tx", now);
   }
-  txs.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-  await putJ(env, "tx", txs);
   s.lastEmail = new Date().toISOString();
   await putJ(env, "settings", s);
   return { added: fresh.length, skipped };
@@ -759,18 +791,23 @@ function tagKeyboard(s, t, all, txs, orders) {
   return { inline_keyboard: rows };
 }
 
-// Cada movimiento se avisa una sola vez, aunque dos sincronizaciones lo vean a la vez
-async function claimAnnounce(env, t) {
-  const sent = await getJ(env, "sent", {});
-  const keys = [t.id, t.pendingId, t.emailId].filter(Boolean);
-  if (keys.some((k) => sent[k])) return false;
-  const now = Date.now() + Math.random(); // marca única de esta sincronización
-  for (const k of keys) sent[k] = now;
-  for (const [k, v] of Object.entries(sent)) if (Date.now() - v > 15 * 864e5) delete sent[k];
-  await putJ(env, "sent", sent);
-  await new Promise((r) => setTimeout(r, 150));
-  const check = await getJ(env, "sent", {});
-  return check[keys[0]] === now;
+// Cada movimiento se avisa una sola vez: se reservan todos los de esta tanda de una vez
+async function claimAnnounce(env, list) {
+  try {
+    const sent = await getJ(env, "sent", {});
+    const keysOf = (t) => [t.id, t.pendingId, t.emailId].filter(Boolean);
+    const mine = list.filter((t) => !keysOf(t).some((k) => sent[k]));
+    if (!mine.length) return [];
+    const token = Date.now() + Math.random();
+    for (const t of mine) for (const k of keysOf(t)) sent[k] = token;
+    for (const [k, v] of Object.entries(sent)) if (Date.now() - v > 15 * 864e5) delete sent[k];
+    await putJ(env, "sent", sent);
+    await new Promise((r) => setTimeout(r, 150));
+    const check = await getJ(env, "sent", {});
+    return mine.filter((t) => check[t.id] === token);
+  } catch (e) {
+    return list; // si no se pudo reservar, mejor avisar que quedarse callado
+  }
 }
 
 // Cuando alguien etiqueta, a los demás se les cierra la pregunta y ven quién lo hizo
@@ -838,13 +875,39 @@ async function tgAnnounce(env, s, t, balance, txsForKb, orders) {
 
 // Guarda qué movimiento preguntó cada mensaje, para entender cuando alguien lo responde.
 // La clave es chat:mensaje, porque cada chat numera sus mensajes por separado.
+// Durante una tanda de avisos se juntan y se guardan de una vez (KV aguanta poco escribir seguido la misma clave)
+let ASK_BUF = null;
 async function rememberAsk(env, m, txId, chatId) {
   const pairs = m && m._sent && m._sent.length ? m._sent : [[chatId, m && m.message_id]];
-  const asks = await getJ(env, "asks", {});
-  for (const [c, id] of pairs) if (id) asks[`${c}:${id}`] = txId;
+  if (ASK_BUF) { for (const [c, id] of pairs) if (id) ASK_BUF[`${c}:${id}`] = txId; return; }
+  const add = {};
+  for (const [c, id] of pairs) if (id) add[`${c}:${id}`] = txId;
+  await saveAsks(env, add);
+}
+async function saveAsks(env, add) {
+  if (!Object.keys(add).length) return;
+  const asks = Object.assign(await getJ(env, "asks", {}), add);
   const keys = Object.keys(asks);
   if (keys.length > 600) for (const k of keys.slice(0, keys.length - 600)) delete asks[k];
   await putJ(env, "asks", asks);
+}
+async function announceAll(env, list, fn) {
+  ASK_BUF = {};
+  const failed = [];
+  try {
+    for (const t of list) { try { await fn(t); } catch (e) { failed.push(t); } }
+    if (failed.length) {
+      // si Telegram falló, se suelta la reserva para que la próxima vuelta lo intente otra vez
+      try { const sent = await getJ(env, "sent", {}); for (const t of failed) for (const k of [t.id, t.pendingId, t.emailId]) if (k) delete sent[k]; await putJ(env, "sent", sent); } catch (e) {}
+    }
+  }
+  finally { const buf = ASK_BUF; ASK_BUF = null; try { await saveAsks(env, buf); } catch (e) {} }
+  return failed;
+}
+// marca lo que no se pudo avisar para reintentarlo en la próxima vuelta (máximo 3 veces)
+function markRetry(x, failedIds) {
+  if (failedIds.has(x.id)) x.retryTg = (x.retryTg || 0) + 1;
+  else delete x.retryTg;
 }
 
 function merchantKey(t) {
@@ -1366,7 +1429,9 @@ async function handle(req, env) {
   if (p.startsWith("/ingest/") && req.method === "POST") {
     const s = await settings(env);
     if (!s.ingestKey || !same(p.slice(8), s.ingestKey)) return new Response("no", { status: 403 });
-    return json(req, await ingestEmails(env, Array.isArray(body.items) ? body.items : []));
+    const r = await ingestEmails(env, Array.isArray(body.items) ? body.items : []);
+    if (r.busy) return new Response("ocupado, reintenta", { status: 503 });
+    return json(req, r);
   }
 
   if (B.orders && p.startsWith("/orders/") && req.method === "POST") {
