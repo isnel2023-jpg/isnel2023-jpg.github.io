@@ -301,7 +301,7 @@ async function syncAll(env, opts = {}) {
         const old = byId.get(n.id) || (n.pendingId && (byId.get(n.pendingId) || removedNow.get(n.pendingId)));
         if (n.pendingId && byId.has(n.pendingId)) { byId.delete(n.pendingId); removed++; }
         if (old) {
-          for (const k of ["tag", "client", "note", "orders", "sales", "manualTag", "auto", "notified", "asked", "splits", "emailId"]) if (old[k] !== undefined) n[k] = old[k];
+          for (const k of ["tag", "client", "note", "orders", "sales", "manualTag", "auto", "notified", "asked", "splits", "emailId", "depAlert", "zelleMail", "zelleLion"]) if (old[k] !== undefined) n[k] = old[k];
           if (CUT && old.date < CUT && n.date >= CUT) n.date = old.date; // sigue en el periodo cerrado
           if (!old.manualTag) autoTag(n, s);
           modified++;
@@ -309,7 +309,7 @@ async function syncAll(env, opts = {}) {
           // ¿ya llegó por el correo de alerta de Chase? Se une en uno solo y no se avisa otra vez
           const mail = [...byId.values()].find((x) => x.source === "correo" && sameMove(x, n));
           if (mail) {
-            for (const k of ["tag", "client", "note", "orders", "sales", "manualTag", "auto", "notified", "asked", "splits"]) if (mail[k] !== undefined) n[k] = mail[k];
+            for (const k of ["tag", "client", "note", "orders", "sales", "manualTag", "auto", "notified", "asked", "splits", "depAlert", "zelleMail", "zelleLion"]) if (mail[k] !== undefined) n[k] = mail[k];
             n.emailId = mail.id;
             byId.delete(mail.id);
             if (!n.manualTag) autoTag(n, s);
@@ -387,12 +387,13 @@ function parseAlert(it) {
     subject;
   name = String(name).replace(/\s+/g, " ").trim().slice(0, 80);
   const mask = ((raw.match(/(?:termina en|ending in)\s*\(?(?:…|\.\.\.)?\s*(\d{4})/i) || raw.match(/\((?:…|\.\.\.)(\d{4})\)/) || [])[1]) || null;
-  const ref = pick("número de transacción", "numero de transaccion", "transaction number", "confirmation", "confirmación");
+  const ref = pick("número de transacción", "numero de transaccion", "transaction number", "confirmation", "confirmación")
+    || (text.match(/(?:n[uú]mero de (?:transacci[oó]n|confirmaci[oó]n)|transaction (?:number|id)|confirmation(?: number)?)\s*:?\s*#?\s*([A-Za-z0-9-]{5,40})/i) || [])[1] || null;
   const date = parseFecha(pick("se envió en", "fecha", "date", "enviado", "sent on")) || today(new Date(it.date || Date.now()));
   return {
     id: "e_" + String(ref || it.id).replace(/[^\w-]/g, "").slice(0, 40),
     date, amount: r2(isIn ? amount : -amount), name, merchant: name, mask,
-    note: undefined, source: "correo", pending: false,
+    note: undefined, source: "correo", pending: false, ref: ref ? String(ref).slice(0, 40) : undefined,
   };
 }
 
@@ -401,12 +402,12 @@ const dayN = (d) => Date.parse(d + "T00:00:00Z") / 864e5;
 function sameMove(a, b) {
   return Math.abs(a.amount - b.amount) < 0.005 && Math.abs(dayN(a.date) - dayN(b.date)) <= 4;
 }
-const findTx = (txs, id) => txs.find((x) => x.id === id) || txs.find((x) => x.pendingId === id || x.emailId === id);
+const findTx = (txs, id) => txs.find((x) => x.id === id) || txs.find((x) => x.pendingId === id || x.emailId === id || x.depAlert === id || x.zelleMail === id);
 
 async function ingestEmails(env, items) {
   const s = await settings(env);
   const txs = await getJ(env, "tx", []);
-  const ids = new Set(txs.flatMap((t) => (t.emailId ? [t.id, t.emailId] : [t.id])));
+  const ids = new Set(txs.flatMap((t) => [t.id, t.emailId, t.depAlert, t.zelleMail].filter(Boolean)));
   const masks = (s.accountMasks || []).filter(Boolean);
   const fresh = [];
   let skipped = 0;
@@ -423,9 +424,25 @@ async function ingestEmails(env, items) {
     // avisos de saldo, resumen o estado de cuenta no son movimientos
     if (/balance|saldo|summary|resumen|statement|estado de cuenta|scheduled|programad|overdrawn|sobregir|hold|retenci|not enough|insufficient|fondos insuficientes|submitted|recibimos tu dep|declin|denied|deneg|rechaz|not completed|no se complet|cancel|destinatario|recipient|perfil|profile/i.test(String(it.subject || ""))) { skipped++; continue; }
     if (t.date < (s.bankFrom || "2026-12-14")) { skipped++; continue; }
+    // Un Zelle de Lion llega dos veces por correo: el aviso de Zelle (con el nombre) y el de "depósito" (con la cuenta).
+    // Se queda uno solo, con el nombre de quien envió.
+    const isDep = !t.zelleLion && t.mask && t.amount > 0;
+    if (t.zelleLion) {
+      const dep = txs.find((x) => x.depAlert && !x.zelleMail && sameMove(x, t));
+      if (dep) {
+        dep.zelleMail = t.id; dep.zelleLion = true;
+        if (dep.source === "correo") { dep.name = dep.merchant = t.name; if (t.ref) dep.ref = t.ref; }
+        ids.add(t.id); skipped++; continue;
+      }
+    } else if (isDep) {
+      const z = txs.find((x) => (x.zelleLion || x.zelleMail) && !x.depAlert && sameMove(x, t));
+      if (z) { z.depAlert = t.id; ids.add(t.id); skipped++; continue; }
+    }
     if (txs.some((x) => x.source === "plaid" && !x.emailId && sameMove(x, t))) { skipped++; continue; } // Plaid ya lo trajo
-    // dos alertas del mismo movimiento (ej. retiro en cajero + compra con tarjeta): mismo monto el mismo día
-    if (txs.some((x) => x.source === "correo" && x.amount === t.amount && x.date === t.date)) { skipped++; continue; }
+    // dos alertas del mismo movimiento (ej. retiro en cajero + compra con tarjeta): mismo monto el mismo día.
+    // Si los dos traen número de transacción y es distinto, son dos movimientos.
+    if (txs.some((x) => x.source === "correo" && x.amount === t.amount && x.date === t.date && !(x.ref && t.ref && x.ref !== t.ref))) { skipped++; continue; }
+    if (isDep) t.depAlert = t.id;
     autoTag(t, s);
     txs.unshift(t);
     ids.add(t.id);
