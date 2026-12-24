@@ -3,7 +3,9 @@
   "use strict";
   const API = (window.CUENTAS_API || "").replace(/\/+$/, "");
   const DEMO = /[?&]demo\b/.test(location.search);
-  const TK = "lion_cuentas_tk";
+  // El mismo panel sirve para varios negocios: cada uno pone su marca en config.js. Sin eso es Lion.
+  const BR = Object.assign({ app: "Lion Cuentas", short: "Lion", tk: "lion_cuentas_tk", weekStart: 1, orders: false }, window.CUENTAS_BRAND || {});
+  const TK = BR.tk;
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const esc = (x) => String(x == null ? "" : x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -26,7 +28,7 @@
   function range(per, off) {
     const t = today();
     if (per === "week") {
-      const mon = add(t, -((dow(t) + 6) % 7) + off * 7);
+      const mon = add(t, -((dow(t) - BR.weekStart + 7) % 7) + off * 7);
       return { from: mon, to: add(mon, 6), label: `${+mon.slice(8)} ${MESES[+mon.slice(5, 7) - 1]} – ${+add(mon, 6).slice(8)} ${MESES[+add(mon, 6).slice(5, 7) - 1]}` };
     }
     if (per === "month") {
@@ -272,8 +274,8 @@
     const when = `${d.getUTCDate()} ${MESES[d.getUTCMonth()]}`;
     return `<li class="tx" style="--c:${c}" data-id="${esc(t.id)}">
       <div class="av">${av}</div>
-      <div class="nm"><b>${esc(t.merchant || t.name)}</b><span>${when}${t.client ? " · " + esc(t.client) : ""}${t.source === "manual" ? " · a mano" : ""}${t.note ? ` · <span class="note">“${esc(t.note)}”</span>` : ""}${t.pending ? '<span class="pend">PENDIENTE</span>' : ""}</span></div>
-      <button class="pill ${pend ? "ask" : ""}" style="--c:${c}" data-pick="${esc(t.id)}">${pend ? "❓ ¿Qué fue?" : (EMO[t.tag] || "🏷") + " " + esc(t.client && t.amount >= 0 ? t.client : t.tag)}</button>
+      <div class="nm"><b>${esc(t.merchant || t.name)}</b><span>${when}${t.client ? " · " + esc(t.client) : ""}${t.order ? " · 🌹 " + esc(t.order) : ""}${t.source === "manual" ? " · a mano" : ""}${t.note ? ` · <span class="note">“${esc(t.note)}”</span>` : ""}${t.pending ? '<span class="pend">PENDIENTE</span>' : ""}</span></div>
+      ${t.source === "square" ? `<span class="pill" style="--c:${c}" title="Se cuenta cuando Square la deposita">🟦 Aviso de Square</span>` : `<button class="pill ${pend ? "ask" : ""}" style="--c:${c}" data-pick="${esc(t.id)}">${pend ? "❓ ¿Qué fue?" : (EMO[t.tag] || "🏷") + " " + esc(t.client && t.amount >= 0 ? t.client : t.tag)}</button>`}
       <div class="amt ${t.amount >= 0 ? "in" : "out"}">${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount)).slice(t.amount < 0 ? 1 : 0)}${t.source === "manual" ? `<button class="del" data-del="${esc(t.id)}" title="Borrar">✕</button>` : ""}</div>
     </li>`;
   }
@@ -323,6 +325,7 @@
   }
 
   function renderClients() {
+    if (BR.orders) renderOrders();
     const inc = D.tx.filter((t) => t.amount > 0 && !skip(t));
     const names = [...new Set(inc.map((t) => t.client || "Otros ingresos"))];
     const pal = ["#34E3A0", "#4CC9F0", "#8B7CFF", "#F5C85C", "#FF5CDB"];
@@ -337,7 +340,27 @@
         <div class="cs"><div>Este mes<b>${money(mes, false)}</b></div><div>Pagos<b>${rows.length}</b></div>${orders ? `<div>Órdenes<b>${orders}</b></div>` : ""}${sales ? `<div>Ventas<b>${money(sales, false)}</b></div>` : ""}</div></div>`;
     }).join("") || '<div class="empty">Sin ingresos todavía</div>';
     const rows = inc.slice(0, 60);
-    $("#weeksTable").innerHTML = `<table><thead><tr><th>Fecha</th><th>Cliente</th><th>Detalle</th><th class="n">Órdenes</th><th class="n">Ventas</th><th class="n">Lion recibe</th></tr></thead><tbody>${rows.map((t) => `<tr><td>${t.date}</td><td>${esc(t.client || "—")}</td><td>${esc(t.name)}</td><td class="n">${t.orders || "—"}</td><td class="n">${t.sales ? money(t.sales, false) : "—"}</td><td class="n" style="color:var(--in)">${money(t.amount)}</td></tr>`).join("")}</tbody></table>`;
+    $("#weeksTable").innerHTML = `<table><thead><tr><th>Fecha</th><th>Cliente</th><th>Detalle</th><th class="n">Órdenes</th><th class="n">Ventas</th><th class="n">${BR.short} recibe</th></tr></thead><tbody>${rows.map((t) => `<tr><td>${t.date}</td><td>${esc(t.client || "—")}</td><td>${esc(t.name)}</td><td class="n">${t.orders || "—"}</td><td class="n">${t.sales ? money(t.sales, false) : "—"}</td><td class="n" style="color:var(--in)">${money(t.amount)}</td></tr>`).join("")}</tbody></table>`;
+  }
+
+  function renderOrders() {
+    const list = D.orders || [];
+    const off = (o) => /cancel|reembols|colabor/i.test(`${o.state} ${o.delivered}`);
+    const r = range("week", 0);
+    const got = new Set(D.tx.filter((t) => t.order).map((t) => t.order));
+    const pal = { Miami: "#FF5C8A", Houston: "#FF9F68" };
+    $("#orderCards").innerHTML = ["Miami", "Houston"].map((c) => {
+      const all = list.filter((o) => o.city === c && !off(o));
+      const wk = all.filter((o) => o.date >= r.from && o.date <= r.to);
+      const due = all.filter((o) => o.due > 0);
+      return `<div class="card ccard" style="--c:${pal[c]}"><h3>🌹 ${c}</h3><div class="cv">${money(wk.reduce((a, o) => a + o.total, 0), false)}</div>
+        <div class="cs"><div>Órdenes esta semana<b>${wk.length}</b></div><div>Por cobrar<b>${money(due.reduce((a, o) => a + o.due, 0), false)}</b></div><div>Con saldo<b>${due.length}</b></div></div></div>`;
+    }).join("");
+    const row = (o) => `<tr><td><b>${esc(o.num)}</b></td><td>${esc(o.client || "—")}</td><td>${esc(o.product || "—")}</td><td>${esc(o.delivery || "—")}</td><td class="n">${money(o.total)}</td><td class="n">${o.due > 0 ? `<b style="color:var(--gold)">${money(o.due)}</b>` : "—"}</td><td>${off(o) ? esc(o.state) : got.has(o.num) ? "✅ pago visto" : esc(o.state || "—")}</td></tr>`;
+    const table = (rows, empty) => rows.length ? `<table><thead><tr><th>Orden</th><th>Cliente</th><th>Pedido</th><th>Entrega</th><th class="n">Total</th><th class="n">Debe</th><th>Pago</th></tr></thead><tbody>${rows.map(row).join("")}</tbody></table>` : `<div class="empty">${empty}</div>`;
+    const due = list.filter((o) => o.due > 0 && !off(o)).sort((a, b) => ((a.delivery || a.date) < (b.delivery || b.date) ? -1 : 1));
+    $("#dueTable").innerHTML = table(due, list.length ? "Nadie debe nada 🎉" : "Todavía no han llegado las hojas. Ponlas en Ajustes → Banco por correo.");
+    $("#ordersTable").innerHTML = table(list.slice(0, 40), "Sin órdenes todavía");
   }
 
   function renderReports() {
@@ -369,17 +392,20 @@
          <a class="btn gold" style="text-align:center;text-decoration:none" href="${esc(tgS.link)}" target="_blank" rel="noopener">Abrir en Telegram</a>
          ${tgS.code ? `<p class="muted">¿Te dice "Este bot es privado"? Escríbele al bot este código: <code style="user-select:all;font-size:1.1em">${esc(tgS.code)}</code></p>` : ""}
          <button class="link" id="tgRefresh">Ya le di Iniciar ↻</button></div>`
-      : `<ol class="howto"><li>En Telegram abre <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> y escribe <code>/newbot</code>.</li><li>Ponle nombre (ej: Lion Cuentas) y un usuario que termine en <i>bot</i>.</li><li>Copia el token que te da y pégalo aquí.</li></ol>
+      : `<ol class="howto"><li>En Telegram abre <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> y escribe <code>/newbot</code>.</li><li>Ponle nombre (ej: ${esc(BR.app)}) y un usuario que termine en <i>bot</i>.</li><li>Copia el token que te da y pégalo aquí.</li></ol>
          <form class="stack" id="tgForm"><input id="tgToken" placeholder="123456789:AA…" autocomplete="off"><button class="btn gold" type="submit">Conectar bot</button></form>`;
     const ef = s.emailFeed || {};
     $("#emailBody").innerHTML = (ef.ready
       ? `<div class="ok">✅ Programa creado${ef.last ? " · último correo leído " + ago(ef.last) : " · esperando el primer correo"}</div>`
       : "") +
       `<form class="stack" id="emailForm">
-        <label class="muted" style="font-size:.8rem">Últimos 4 números de la cuenta de Lion (puedes poner varias, separadas por coma)</label>
+        <label class="muted" style="font-size:.8rem">Últimos 4 números de la cuenta de ${esc(BR.short)} (puedes poner varias, separadas por coma)</label>
         <input id="emMasks" placeholder="Ej: 4421" value="${esc((ef.masks || []).join(", "))}" inputmode="numeric">
-        <label class="muted" style="font-size:.8rem">Correo donde te llegan los Zelle de Lion (si es otro distinto a este Gmail y lo reenvías aquí)</label>
-        <input id="emLion" type="email" placeholder="Ej: tu@empresa.com" value="${esc(ef.lionMail || "")}" autocomplete="off">
+        <label class="muted" style="font-size:.8rem">Correo donde te llegan los Zelle${BR.orders ? " y los avisos de Square" : ""} de ${esc(BR.short)} (si es otro distinto a este Gmail y lo reenvías aquí)</label>
+        <input id="emLion" type="${BR.orders ? "text" : "email"}" placeholder="Ej: tu@empresa.com" value="${esc(ef.lionMail || "")}" autocomplete="off">
+        ${BR.orders ? `<label class="muted" style="font-size:.8rem">Links de las hojas de Google con las órdenes (Miami y Houston, uno por línea)</label>
+        <textarea id="emSheets" rows="3" placeholder="https://docs.google.com/spreadsheets/d/…" style="width:100%;padding:12px;border-radius:12px;border:1px solid var(--line2);background:rgba(255,255,255,.05);color:inherit;font:inherit;font-size:.85rem">${esc((ef.sheets || []).map((i) => "https://docs.google.com/spreadsheets/d/" + i).join("\n"))}</textarea>
+        ${ef.lastOrders ? `<p class="muted">🌹 Órdenes leídas ${ago(ef.lastOrders)}</p>` : ""}` : ""}
         <button class="btn gold" type="submit">${ef.ready ? "Guardar y ver el programa" : "Crear el programa para Gmail"}</button>
       </form>
       <div id="emailScript"></div>`;
@@ -390,7 +416,7 @@
         ? `<div class="stack"><p class="muted">Llaves guardadas (${esc(pl.client_id)}) · modo <b>${pl.env === "production" ? "real" : "prueba"}</b></p>
            <button class="btn gold" id="plaidLink">${accs.length ? "Conectar otra cuenta" : "Conectar mi banco"}</button>
            <button class="link" id="plaidEdit">Cambiar llaves</button>
-           ${accs.length && (D.tx.some((t) => t.source === "manual") || D.settings.bankFrom !== "2000-01-01") ? `<button class="btn" id="bankOnly">🏦 Usar solo el banco (borra lo anotado a mano y trae todo el historial)</button>` : ""}</div>`
+           ${accs.length && (D.tx.some((t) => t.source === "manual") || D.settings.bankFrom !== (BR.bankFrom || "2000-01-01")) ? `<button class="btn" id="bankOnly">🏦 Usar solo el banco (borra lo anotado a mano y trae todo el historial)</button>` : ""}</div>`
         : "") +
       `<form class="stack" id="plaidForm" ${pl.configured ? "hidden" : ""}>
         <ol class="howto"><li>Crea cuenta gratis en <a href="https://dashboard.plaid.com/signup" target="_blank" rel="noopener">dashboard.plaid.com</a> y pide el plan <b>Trial</b> (gratis, hasta 10 bancos).</li><li>En <b>Developers → Keys</b> copia el <i>client_id</i> y el <i>secret</i> de Production.</li></ol>
@@ -434,10 +460,11 @@
       e.stopPropagation();
       const t = D.tx.find((x) => x.id === pick.dataset.pick);
       const opts = t.amount >= 0
-        ? D.settings.clients.map((c) => `<button data-set-client="${esc(c)}" style="--c:#34E3A0"><i></i>💰 ${esc(c)}</button>`).join("") + D.settings.tags.filter((x) => x.id !== "Ingresos").map((x) => `<button data-set="${esc(x.id)}" style="--c:${x.color}"><i></i>${esc(x.id)}</button>`).join("")
-        : D.settings.tags.filter((x) => x.id !== "Ingresos").map((x) => `<button data-set="${esc(x.id)}" style="--c:${x.color}"><i></i>${EMO[x.id] || ""} ${esc(x.id)}</button>`).join("");
+        ? D.settings.clients.map((c) => `<button data-set-client="${esc(c)}" style="--c:#34E3A0"><i></i>💰 ${esc(c)}</button>`).join("") + D.settings.tags.filter((x) => x.id !== "Ingresos" && x.id !== "Aviso de Square").map((x) => `<button data-set="${esc(x.id)}" style="--c:${x.color}"><i></i>${esc(x.id)}</button>`).join("")
+        : D.settings.tags.filter((x) => x.id !== "Ingresos" && x.id !== "Aviso de Square").map((x) => `<button data-set="${esc(x.id)}" style="--c:${x.color}"><i></i>${EMO[x.id] || ""} ${esc(x.id)}</button>`).join("");
       const p2p = /\b(zelle|venmo|cash ?app|paypal|transfer|transferencia|wire|online payment|deposit|dep[oó]sito)\b/i.test(`${t.merchant || ""} ${t.name || ""}`);
-      const tools = `<form class="pop-new" id="newTagForm"><input id="newTagName" placeholder="➕ Etiqueta nueva (ej: Salario Ana)" maxlength="30" autocomplete="off"><button class="btn sm" type="submit">Crear</button></form>
+      const ordForm = BR.orders && t.amount >= 0 ? `<form class="pop-new" id="orderForm"><input id="orderNum" placeholder="🌹 N.º de orden (0236 o HOU-0027)" value="${esc(t.order || "")}" maxlength="14" autocomplete="off"><button class="btn sm" type="submit">Unir</button></form>` : "";
+      const tools = ordForm + `<form class="pop-new" id="newTagForm"><input id="newTagName" placeholder="➕ Etiqueta nueva (ej: Salario Ana)" maxlength="30" autocomplete="off"><button class="btn sm" type="submit">Crear</button></form>
         ${t.amount < 0 ? `<button class="link" id="splitOpen" type="button">✂️ Dividir entre varias etiquetas</button>
         <form id="splitForm" hidden><p class="muted" style="font-size:.78rem;margin:.2rem 0">Una línea por parte, ej: <i>500 Salario Ana</i></p><textarea id="splitText" rows="3" style="width:100%"></textarea><button class="btn sm" type="submit">Guardar división</button></form>` : ""}`;
       pop.innerHTML = opts + tools + (p2p
@@ -496,7 +523,7 @@
   // anotar a mano
   let addKind = "out";
   $("#btnAdd").onclick = () => {
-    $("#addTag").innerHTML = D.settings.tags.filter((t) => t.id !== "Ingresos").map((t) => `<option>${esc(t.id)}</option>`).join("");
+    $("#addTag").innerHTML = D.settings.tags.filter((t) => t.id !== "Ingresos" && t.id !== "Aviso de Square").map((t) => `<option>${esc(t.id)}</option>`).join("");
     $("#addClient").innerHTML = D.settings.clients.map((c) => `<option>${esc(c)}</option>`).join("") + "<option>Otro</option>";
     $("#addDate").value = today();
     $("#addForm").reset(); $("#addDate").value = today();
@@ -534,10 +561,11 @@
       e.preventDefault();
       try {
         const masks = $("#emMasks").value.split(/[,\s]+/).filter(Boolean);
-        const r = await call("/email", { body: { masks, lionMail: $("#emLion").value.trim() } });
+        const r = await call("/email", { body: { masks, lionMail: $("#emLion").value.trim(), sheets: BR.orders ? $("#emSheets").value.split(/\s+/).filter(Boolean) : undefined } });
         D.settings = r.settings;
         renderSettings();
-        showScript(r.ingestUrl, (r.settings.emailFeed || {}).lionMail || "");
+        const feed = r.settings.emailFeed || {};
+        showScript(BR.orders ? gasOrders(r.ingestUrl, r.ordersUrl, feed) : gasCode(r.ingestUrl, feed.lionMail || ""));
       } catch (err) { toast(err.message); }
     }
     if (e.target.id === "plaidForm") {
@@ -550,6 +578,10 @@
     const id = pop.dataset.id;
     const t = D.tx.find((x) => x.id === id);
     try {
+      if (e.target.id === "orderForm") {
+        const r = await call("/tx", { body: { id, order: $("#orderNum").value.trim() } });
+        D.tx = r.tx; pop.hidden = true; render(); toast("🌹 Guardado");
+      }
       if (e.target.id === "newTagForm") {
         const name = $("#newTagName").value.trim();
         if (!name) return;
@@ -587,7 +619,7 @@
       if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = "¿Seguro? Toca otra vez para borrar lo de a mano"; return; }
       b.disabled = true; b.textContent = "Bajando el historial del banco…";
       try {
-        const r = await call("/resync", { body: { dropManual: true } });
+        const r = await call("/resync", { body: { dropManual: true, from: BR.bankFrom } });
         await load(); render();
         toast(`🏦 Listo: borré ${r.dropped} anotados a mano y bajé ${r.sync.added + r.sync.modified} del banco`);
       } catch (err) { toast(err.message); b.disabled = false; }
@@ -633,11 +665,88 @@ function instalar() {
   lionCuentas();
 }`;
   }
-  function showScript(url, lion) {
-    const code = gasCode(url, lion);
+  // Programa de ABBA: alertas de Chase, avisos de Square y las hojas de órdenes (solo lectura)
+  function gasOrders(url, ordersUrl, feed) {
+    return `// ${BR.app} · lee las alertas de Chase, los avisos de Square y las hojas de órdenes, y los manda al panel. Gratis.
+// No borra ni cambia nada: ni correos ni hojas.
+var URL_CORREOS = ${JSON.stringify(url)};
+var URL_ORDENES = ${JSON.stringify(ordersUrl)};
+var CORREOS = ${JSON.stringify(String(feed.lionMail || "").toLowerCase().split(/[,\s]+/).filter(Boolean))};
+var HOJAS = ${JSON.stringify(feed.sheets || [])};
+
+function abbaCuentas() {
+  try { leerOrdenes(); } catch (e) { Logger.log("Hojas: " + e); }
+  leerCorreos();
+}
+
+function mandar(url, datos) {
+  var r = UrlFetchApp.fetch(url, { method: "post", contentType: "application/json", payload: JSON.stringify(datos), muteHttpExceptions: true });
+  Logger.log(r.getResponseCode() + " " + r.getContentText());
+  return r.getResponseCode() === 200;
+}
+
+function leerCorreos() {
+  var props = PropertiesService.getScriptProperties();
+  var desde = Number(props.getProperty("desde") || (Date.now() - 2 * 86400000));
+  var ahora = Date.now();
+  var hilos = GmailApp.search('newer_than:3d (from:alerts@chase.com OR "no.reply.alerts@chase.com" OR from:squareup.com OR from:square.com)', 0, 100);
+  var items = [];
+  hilos.forEach(function (h) {
+    h.getMessages().forEach(function (m) {
+      if (m.getDate().getTime() <= desde) return;
+      var de = String(m.getFrom()).toLowerCase();
+      var banco = de.indexOf("alerts@chase.com") >= 0;
+      var square = /@([\\w-]+\\.)*(squareup|square)\\.com/.test(de);
+      var reenviado = CORREOS.some(function (c) { return de.indexOf(c) >= 0; });
+      if (!banco && !square && !reenviado) return;
+      var orig = "";
+      try { orig = [m.getHeader("X-Forwarded-For"), m.getHeader("X-Forwarded-To"), m.getHeader("X-Original-To"), m.getHeader("Delivered-To"), m.getHeader("Resent-From")].join(" "); } catch (e) {}
+      items.push({ id: m.getId(), date: m.getDate().toISOString(), subject: m.getSubject(), from: de, to: String(m.getTo()) + " " + orig, text: m.getPlainBody().slice(0, 6000) });
+    });
+  });
+  // de 100 en 100, del más viejo al más nuevo
+  items.sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+  for (var i = 0; i < items.length; i += 100) if (!mandar(URL_CORREOS, { items: items.slice(i, i + 100) })) return;
+  if (items.length) props.setProperty("desde", String(ahora - 60000));
+}
+
+function leerOrdenes() {
+  if (!HOJAS.length) return;
+  var ordenes = [];
+  HOJAS.forEach(function (id) {
+    var libro = SpreadsheetApp.openById(id);
+    var zona = libro.getSpreadsheetTimeZone();
+    var fecha = function (v) { return Object.prototype.toString.call(v) === "[object Date]" ? Utilities.formatDate(v, zona, "yyyy-MM-dd") : String(v || "").slice(0, 10); };
+    var filas = libro.getSheets()[0].getDataRange().getValues();
+    var col = {};
+    filas[0].forEach(function (n, i) { col[String(n).trim()] = i; });
+    var v = function (f, n) { return col[n] === undefined ? "" : f[col[n]]; };
+    filas.slice(1).forEach(function (f) {
+      if (!v(f, "num")) return;
+      // solo lo necesario: sin teléfonos, direcciones ni cartas
+      ordenes.push({ num: v(f, "num"), date: fecha(v(f, "fecha_orden")), delivery: fecha(v(f, "fecha_entrega")), client: v(f, "cliente"),
+        product: (v(f, "cantidad") + " " + v(f, "color")).trim(), total: v(f, "total"), paid: v(f, "abonado"), due: v(f, "saldo"),
+        state: v(f, "estado_pago"), delivered: v(f, "estado_entrega") });
+    });
+  });
+  // solo se manda si algo cambió
+  var huella = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(ordenes), Utilities.Charset.UTF_8));
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty("huella") === huella) return;
+  if (mandar(URL_ORDENES, { orders: ordenes })) props.setProperty("huella", huella);
+}
+
+function instalar() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  PropertiesService.getScriptProperties().deleteProperty("huella");
+  ScriptApp.newTrigger("abbaCuentas").timeBased().everyMinutes(5).create();
+  abbaCuentas();
+}`;
+  }
+  function showScript(code) {
     $("#emailScript").innerHTML = `<ol class="howto">
-      <li>En la app de Chase: <b>Perfil → Alertas</b>, en la cuenta de Lion activa por correo: <i>compras con tarjeta</i> (desde $0.01), <i>Zelle enviado y recibido</i>, <i>depósitos</i> y <i>retiros/pagos</i>.</li>
-      <li>Abre <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">script.google.com</a> con tu Gmail (el que recibe las alertas).</li>
+      <li>En la app de Chase: <b>Perfil → Alertas</b>, en la cuenta de ${esc(BR.short)} activa por correo: <i>compras con tarjeta</i> (desde $0.01), <i>Zelle enviado y recibido</i>, <i>depósitos</i> y <i>retiros/pagos</i>.</li>
+      <li>Abre <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">script.google.com</a> con tu Gmail (el que recibe las alertas).${BR.orders ? " Tiene que ser un <b>proyecto nuevo</b>: no toques el de Lion." : ""}</li>
       <li>Borra lo que haya, pega el programa de abajo y guarda (⌘S).</li>
       <li>Arriba elige la función <b>instalar</b> y dale <b>Ejecutar</b>. Google te pide permiso: <i>Revisar permisos → tu cuenta → Avanzado → Ir a (no seguro) → Permitir</i>. Es tu propio programa.</li>
       <li>Listo: cada 5 minutos revisa tus correos de Chase y el bot te avisa.</li></ol>
@@ -690,6 +799,7 @@ function instalar() {
       push(ym + "11", -20, "DigitalOcean", "Herramientas");
       if (m < 2) push(ym + "15", -150, "Meta Ads", "Publicidad");
     }
+    if (BR.orders) return demoAbba(t0);
     push(add(t0, -1), -57.4, "TJ Maxx #0412", "Compras", { auto: "plaid", asked: true });
     push(t0, -23.9, "Uber Eats", "Comida", { auto: "plaid", asked: true, pending: true });
     tx.sort((a, b) => (a.date < b.date ? 1 : -1));
@@ -701,6 +811,36 @@ function instalar() {
       bank: { lastSync: new Date(Date.now() - 12 * 60000).toISOString(), items: [{ institution: "Chase", accounts: [{ name: "Lion Systems Checking", mask: "4421", current: 3184.62 }] }] },
     };
   }
+  function demoAbba(t0) {
+    const tx = [], orders = [];
+    const push = (date, amount, name, tag, extra) => tx.push(Object.assign({ id: "d" + tx.length, date, amount, name, merchant: name, tag, source: "plaid", auto: "regla" }, extra || {}));
+    const names = ["Ana", "Luis", "Marta", "Pedro", "Sofía", "Diego", "Elena", "Raúl"];
+    const colors = ["rojas", "rosadas", "blancas", "azules"];
+    for (let i = 0; i < 90; i++) {
+      const hou = i % 5 === 4, d = add(t0, -i), who = names[i % 8], total = [100, 150, 170, 200, 240][i % 5], due = i < 12 && i % 3 === 0 ? total / 2 : 0;
+      const num = (hou ? "HOU-" : "ABBA-") + String(hou ? 40 - (i - 4) / 5 : 900 - i).padStart(4, "0");
+      orders.push({ num, city: hou ? "Houston" : "Miami", date: d, delivery: add(d, 2), client: who, product: `${[25, 50, 100][i % 3]} ${colors[i % 4]}`, total, paid: total - due, due, state: due ? "Con saldo" : "Pagado", delivered: i < 2 ? "Pendiente" : "Entregada" });
+      push(d, total - due, `Zelle de ${who}`, "Ingresos", { client: hou ? "Houston" : "Miami", order: num, manualTag: true });
+    }
+    for (let w = 0; w < 13; w++) {
+      const d = add(t0, -w * 7 - 1);
+      push(d, 291.4, "Square Inc", "Ingresos", { client: "Square" });
+      push(d, -430, "Zelle a Florista Uno", "Producción Miami");
+      push(d, -96, "Zelle a Florista Dos", "Producción Houston");
+      push(add(d, -1), -120, "Meta Ads", "Publicidad Miami");
+      push(add(d, -1), -60, "Meta Ads", "Publicidad Houston");
+      push(add(d, -2), -45, "Shell", "Delivery y gasolina");
+      if (w % 2) push(add(d, -3), -38.5, "Michaels", "Materiales y extras");
+    }
+    push(t0, 170, "Square de Marta", "Aviso de Square", { source: "square", manualTag: true });
+    push(t0, 85, "Zelle de Elena", "Ingresos", { auto: undefined, asked: true });
+    push(t0, -23.9, "Party City", "Materiales y extras", { auto: "plaid", asked: true, pending: true });
+    tx.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    const tags = [["Ingresos", "#34E3A0", "in"], ["Producción Miami", "#FF5C8A"], ["Producción Houston", "#FF9F68"], ["Delivery y gasolina", "#FFC857"], ["Materiales y extras", "#C77DFF"], ["Publicidad Miami", "#FF5CDB"], ["Publicidad Houston", "#8B7CFF"], ["Otros", "#7D8597"], ["Transferencia", "#4A4E69", "skip"], ["Aviso de Square", "#3E4C59", "skip"]].map(([id, color, kind]) => ({ id, color, kind }));
+    return { today: t0, tx, orders, reports: [],
+      settings: { tags, rules: [{ match: "square", tag: "Ingresos", client: "Square" }], clients: ["Miami", "Houston", "Square"], bankFrom: BR.bankFrom, telegram: { bot: "AbbaCuentasBot", linked: true, user: "Demo" }, plaid: { configured: true, env: "production", client_id: "000000…" } },
+      bank: { lastSync: new Date(Date.now() - 12 * 60000).toISOString(), items: [{ institution: "Banco", accounts: [{ name: "Cuenta de muestra", mask: "0000", current: 2450.1 }] }] } };
+  }
   let demo = null;
   async function demoCall(path, opts) {
     if (!demo) {
@@ -710,7 +850,7 @@ function instalar() {
         D = demo; D.tagMap = Object.fromEntries(demo.settings.tags.map((t) => [t.id, t]));
         const c = sum(from, to);
         return { kind, title, from, to, cur: { income: c.inc, expenses: c.out, net: c.net, byTag: c.tags.map(([tag, total]) => ({ tag, total })) },
-          text: `Entraron ${money(c.inc)} (Floristería Sol y Floristería Luna). Lo que más pesó fue ${c.tags[0] ? c.tags[0][0] : "—"}. Quedó una ganancia de ${money(c.net)}.` };
+          text: `Entraron ${money(c.inc)}${BR.orders ? "" : " (Floristería Sol y Floristería Luna)"}. Lo que más pesó fue ${c.tags[0] ? c.tags[0][0] : "—"}. Quedó una ganancia de ${money(c.net)}.` };
       };
       const w = range("week", -1), m = range("month", -1);
       demo.reports = [mk("week", w.from, w.to, `Semana del ${w.label}`), mk("month", m.from, m.to, `Cierre de ${m.label}`)];
@@ -718,11 +858,12 @@ function instalar() {
     if (path === "/data") return JSON.parse(JSON.stringify(demo));
     if (path === "/tx" && opts.body && opts.body.id) {
       const t = demo.tx.find((x) => x.id === opts.body.id);
+      if (opts.body.order) { t.order = opts.body.order; opts.body.tag = "Ingresos"; }
       t.tag = opts.body.tag; if (opts.body.client) t.client = opts.body.client; t.manualTag = true; delete t.asked; delete t.auto;
       return { tx: JSON.parse(JSON.stringify(demo.tx)), learned: opts.body.learn ? (t.merchant || t.name).toLowerCase().split(" ")[0] : null };
     }
     if (path === "/tx") { demo.tx.unshift(Object.assign({ id: "d" + Math.random(), source: "manual", manualTag: true }, opts.body)); return { tx: JSON.parse(JSON.stringify(demo.tx)) }; }
-    if (path === "/email") { demo.settings.emailFeed = { ready: true, masks: opts.body.masks || [], lionMail: opts.body.lionMail || "", last: null }; return { settings: demo.settings, ingestUrl: API + "/ingest/DEMO" }; }
+    if (path === "/email") { demo.settings.emailFeed = { ready: true, masks: opts.body.masks || [], lionMail: opts.body.lionMail || "", last: null, sheets: (opts.body.sheets || []).map((x) => (x.match(/\/d\/([\w-]+)/) || [0, x])[1]) }; return { settings: demo.settings, ingestUrl: API + "/ingest/DEMO", ordersUrl: API + "/orders/DEMO" }; }
     if (path === "/settings") { Object.assign(demo.settings, opts.body); return { settings: demo.settings }; }
     return { ok: true, sync: { added: 0 } };
   }

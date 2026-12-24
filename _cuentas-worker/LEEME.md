@@ -8,3 +8,12 @@ Publicar:
 3. (opcional) subir el historial: `npx wrangler kv key put tx --path historial.json --binding DB --remote`
 
 Las llaves de Plaid, el token del bot y la contraseña se ponen desde el panel (Ajustes); quedan guardadas en KV, nunca en este repo.
+
+## ABBA Cuentas (lionsystemsgroup.com/cuentas-abba)
+
+Mismo `worker.js`, publicado como otro servidor (`BRAND = "abba"`), con base, contraseña y bot propios. No comparte datos con Lion.
+
+1. `npx wrangler kv namespace create ABBA_CUENTAS_DB` y pegar el id en `wrangler.abba.toml`
+2. `npx wrangler deploy -c wrangler.abba.toml`
+
+Los links de las hojas de órdenes, el correo y los números de cuenta se ponen desde el panel (Ajustes); quedan en KV, nunca en este repo.

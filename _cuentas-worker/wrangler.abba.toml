@@ -1,0 +1,19 @@
+# ABBA Cuentas: el mismo worker.js publicado aparte, con su propia base de datos, contraseña y bot.
+name = "abba-cuentas"
+main = "worker.js"
+compatibility_date = "2025-10-01"
+workers_dev = true
+account_id = "64264e15914babe6b0c7036892312dc7"
+
+[vars]
+BRAND = "abba"
+
+# Crear la base con:  npx wrangler kv namespace create ABBA_CUENTAS_DB
+# y pegar aquí el id que devuelve. NO usar el id de Lion (wrangler.toml).
+[[kv_namespaces]]
+binding = "DB"
+id = "PEGAR_ID_DE_LA_BASE_DE_ABBA"
+
+[triggers]
+# Cada hora revisa el banco. Sábado 8 p.m. de Miami = cuadre semanal; día 1 = cierre del mes.
+crons = ["0 * * * *"]

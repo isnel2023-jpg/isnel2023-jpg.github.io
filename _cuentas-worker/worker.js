@@ -1,4 +1,5 @@
 // Lion Cuentas: contabilidad automática de Lion Systems.
+// El mismo programa lleva también ABBA Cuentas (ver BRANDS); cada negocio tiene su propio servidor y base.
 // Un Worker de Cloudflare que guarda los movimientos en KV, se conecta al banco con Plaid,
 // etiqueta cada gasto solo y arma reportes cada domingo y cada fin de mes.
 //
@@ -8,6 +9,7 @@
 //   plaid     {items:[{item_id, access_token, cursor, institution, accounts[]}], lastSync}
 //   tx        [movimientos]
 //   reports   [reportes, el más nuevo primero]
+//   orders    [órdenes de las hojas de Miami y Houston]  (solo ABBA)
 //
 // Movimiento: {id, date:"YYYY-MM-DD", amount (+ entra / − sale), name, merchant, tag, client,
 //              orders, sales, note, source:"plaid"|"manual", pending, account, pfc, logo}
@@ -67,6 +69,63 @@ const PFC = {
   TRAVEL: "Otros",
   RENT_AND_UTILITIES: "Servicios",
 };
+
+// ---------------------------------------------------------------- negocio
+// El mismo programa sirve para varios negocios, cada uno publicado aparte con su propia base de datos.
+// La variable BRAND de wrangler dice cuál es; sin ella es Lion.
+const BRANDS = {
+  lion: {
+    app: "Lion Cuentas", short: "Lion", emoji: "🦁", panel: "https://lionsystemsgroup.com/cuentas/",
+    plaidName: "Lion Systems", plaidUser: "lion-owner", bankFrom: "2026-12-14",
+    tags: DEFAULT_TAGS, rules: DEFAULT_RULES, pfc: PFC, clients: [],
+    weekStart: 1, // lunes a domingo
+    reportTitle: "REPORTE DEL DOMINGO",
+  },
+  abba: {
+    app: "ABBA Cuentas", short: "ABBA", emoji: "🌹", panel: "https://lionsystemsgroup.com/cuentas-abba/",
+    plaidName: "ABBA Roses", plaidUser: "abba-owner", bankFrom: "2026-12-01",
+    tags: [
+      { id: "Ingresos", color: "#34E3A0", kind: "in" },
+      { id: "Producción Miami", color: "#FF5C8A" },
+      { id: "Producción Houston", color: "#FF9F68" },
+      { id: "Delivery y gasolina", color: "#FFC857" },
+      { id: "Materiales y extras", color: "#C77DFF" },
+      { id: "Publicidad Miami", color: "#FF5CDB" },
+      { id: "Publicidad Houston", color: "#8B7CFF" },
+      { id: "Salarios", color: "#4CC9F0" },
+      { id: "Renta", color: "#2EC4B6" },
+      { id: "Reembolsos", color: "#F9844A" },
+      { id: "Herramientas", color: "#5B8CFF" },
+      { id: "Comida", color: "#E9C46A" },
+      { id: "Diezmo", color: "#E3BFC0" },
+      { id: "Impuestos y banco", color: "#A3A3A3" },
+      { id: "Otros", color: "#7D8597" },
+      { id: "Ahorro", color: "#22C55E", kind: "skip" },
+      { id: "Retiro de ganancia", color: "#B0797A", kind: "skip" },
+      { id: "Transferencia", color: "#4A4E69", kind: "skip" },
+      { id: "Aviso de Square", color: "#3E4C59", kind: "skip" },
+    ],
+    // El depósito que Square manda al banco ya viene con la comisión descontada.
+    rules: [
+      { match: "square", tag: "Ingresos", client: "Square", dir: "in" },
+      { match: "anthropic", tag: "Herramientas" },
+      { match: "claude", tag: "Herramientas" },
+      { match: "manychat", tag: "Herramientas" },
+      { match: "canva", tag: "Herramientas" },
+    ],
+    pfc: Object.assign({}, PFC, {
+      LOAN_PAYMENTS: "Otros", GENERAL_MERCHANDISE: "Materiales y extras", HOME_IMPROVEMENT: "Materiales y extras",
+      GENERAL_SERVICES: "Otros", TRANSPORTATION: "Delivery y gasolina", RENT_AND_UTILITIES: "Renta",
+    }),
+    clients: ["Miami", "Houston", "Square"],
+    weekStart: 0, // domingo a sábado, como el cuadre de los sábados
+    reportHour: 20, // sábado 8 p.m. de Miami
+    reportTitle: "CUADRE DEL SÁBADO",
+    orders: true, // pagos de muchos clientes: se comparan con las órdenes
+  },
+};
+let B = BRANDS.lion;
+const useBrand = (env) => { B = BRANDS[env.BRAND] || BRANDS.lion; };
 
 // ---------------------------------------------------------------- utilidades
 const enc = new TextEncoder();
@@ -169,10 +228,10 @@ async function settings(env) {
   const s = await getJ(env, "settings", {});
   CUT = (s.cutoff && s.cutoff.date) || "";
   let dirty = false;
-  if (!s.tags) s.tags = DEFAULT_TAGS.slice();
-  if (!s.rules) s.rules = DEFAULT_RULES.slice();
-  if (!s.clients) s.clients = [];
-  if (!s.tagsV2) {
+  if (!s.tags) s.tags = B.tags.slice();
+  if (!s.rules) s.rules = B.rules.slice();
+  if (!s.clients) s.clients = B.clients.slice();
+  if (!s.tagsV2 && B === BRANDS.lion) {
     for (const t of SPECIFIC_TAGS) if (!s.tags.some((x) => x.id.toLowerCase() === t.id.toLowerCase())) s.tags.push(t);
     for (const r of s.rules) if (r.match && SPECIFIC_RULES[r.match]) r.tag = SPECIFIC_RULES[r.match];
     s.tagsV2 = true;
@@ -199,9 +258,9 @@ function publicSettings(s) {
     tags: s.tags,
     rules: s.rules,
     clients: s.clients,
-    bankFrom: s.bankFrom || "2026-12-14",
+    bankFrom: s.bankFrom || B.bankFrom,
     cutoff: s.cutoff || null,
-    emailFeed: { ready: !!s.ingestKey, masks: s.accountMasks || [], lionMail: s.lionMail || "", last: s.lastEmail || null },
+    emailFeed: { ready: !!s.ingestKey, masks: s.accountMasks || [], lionMail: s.lionMail || "", last: s.lastEmail || null, sheets: B.orders ? s.sheets || [] : undefined, lastOrders: B.orders ? s.lastOrders || null : undefined },
     email: s.email || "",
     emailReady: !!s.resendKey,
     telegram: s.telegram ? { bot: s.telegram.bot || "", linked: !!s.telegram.chat_id, user: s.telegram.user || "", link: s.telegram.chat_id ? "" : `https://t.me/${s.telegram.bot}?start=${s.telegram.code}`, code: s.telegram.chat_id ? "" : s.telegram.code,
@@ -234,11 +293,13 @@ function autoTag(tx, s) {
       return tx;
     }
   }
-  const primary = tx.pfc && Object.keys(PFC).find((k) => tx.pfc === k || tx.pfc.startsWith(k + "_"));
+  const primary = tx.pfc && Object.keys(B.pfc).find((k) => tx.pfc === k || tx.pfc.startsWith(k + "_"));
   if (primary) {
-    tx.tag = PFC[primary];
+    tx.tag = B.pfc[primary];
     tx.auto = "plaid";
   } else tx.tag = dir === "in" ? "Ingresos" : "Otros";
+  // En ABBA un Zelle que entra casi siempre es una venta: cuenta desde ya, aunque falte decir de qué orden es
+  if (B.orders && dir === "in" && /zelle/i.test(text)) tx.tag = "Ingresos";
   if (tx.tag === "Ingresos" && dir === "out") tx.tag = "Otros";
   return tx;
 }
@@ -296,20 +357,20 @@ async function syncAll(env, opts = {}) {
       for (const t of r.added.concat(r.modified)) {
         const n = fromPlaid(t);
         // lo anterior a bankFrom ya está en el libro (importado): no se duplica
-        if (n.date < (s.bankFrom || "2026-12-14")) continue;
+        if (n.date < (s.bankFrom || B.bankFrom)) continue;
         // cuando un pendiente se confirma, Plaid le cambia el id: se hereda lo que ya tenía
         const old = byId.get(n.id) || (n.pendingId && (byId.get(n.pendingId) || removedNow.get(n.pendingId)));
         if (n.pendingId && byId.has(n.pendingId)) { byId.delete(n.pendingId); removed++; }
         if (old) {
-          for (const k of ["tag", "client", "note", "orders", "sales", "manualTag", "auto", "notified", "asked", "splits", "emailId", "depAlert", "zelleMail", "zelleLion"]) if (old[k] !== undefined) n[k] = old[k];
+          for (const k of ["tag", "client", "note", "orders", "sales", "manualTag", "auto", "notified", "asked", "splits", "emailId", "depAlert", "zelleMail", "zelleLion", "order"]) if (old[k] !== undefined) n[k] = old[k];
           if (CUT && old.date < CUT && n.date >= CUT) n.date = old.date; // sigue en el periodo cerrado
           if (!old.manualTag) autoTag(n, s);
           modified++;
         } else {
           // ¿ya llegó por el correo de alerta de Chase? Se une en uno solo y no se avisa otra vez
-          const mail = [...byId.values()].find((x) => x.source === "correo" && sameMove(x, n));
+          const mail = pickMail([...byId.values()], n);
           if (mail) {
-            for (const k of ["tag", "client", "note", "orders", "sales", "manualTag", "auto", "notified", "asked", "splits", "depAlert", "zelleMail", "zelleLion"]) if (mail[k] !== undefined) n[k] = mail[k];
+            for (const k of ["tag", "client", "note", "orders", "sales", "manualTag", "auto", "notified", "asked", "splits", "depAlert", "zelleMail", "zelleLion", "order"]) if (mail[k] !== undefined) n[k] = mail[k];
             n.emailId = mail.id;
             byId.delete(mail.id);
             if (!n.manualTag) autoTag(n, s);
@@ -339,9 +400,10 @@ async function syncAll(env, opts = {}) {
   txs = [...byId.values()].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   store.lastSync = new Date().toISOString();
   if (fresh.length && s.telegram && s.telegram.chat_id) {
+    const orders = B.orders ? await getJ(env, "orders", []) : null;
     const balance = store.items.flatMap((i) => i.accounts || []).reduce((a, x) => a + (x.available ?? x.current ?? 0), 0);
     for (const t of fresh) {
-      try { await tgAnnounce(env, s, t, balance, txs); } catch (e) {}
+      try { await tgAnnounce(env, s, t, balance, txs, orders); } catch (e) {}
     }
   }
   await putJ(env, "tx", txs);
@@ -402,33 +464,152 @@ const dayN = (d) => Date.parse(d + "T00:00:00Z") / 864e5;
 function sameMove(a, b) {
   return Math.abs(a.amount - b.amount) < 0.005 && Math.abs(dayN(a.date) - dayN(b.date)) <= 4;
 }
+// Nombre de la persona en un Zelle, en palabras sueltas ("Zelle payment from ANA PEREZ 123" -> ana, perez)
+const NAME_SKIP = /^(zelle|payment|pago|from|to|de|del|a|con|para|your|account|deposit|conf|id|ref|the|llc|inc)$/;
+function nameWords(t) {
+  return String(`${t.name || ""} ${t.merchant || ""}`).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .split(/[^a-z]+/).filter((w) => w.length >= 3 && !NAME_SKIP.test(w));
+}
+const shareName = (a, b) => a.some((x) => b.some((y) => x === y || (x.length >= 4 && y.startsWith(x)) || (y.length >= 4 && x.startsWith(y))));
+// Dos Zelle con nombres distintos no son el mismo pago aunque valgan igual (pasa seguido con ramos del mismo precio)
+function otherPerson(a, b) {
+  const z = (t) => /zelle/i.test(`${t.name || ""} ${t.merchant || ""}`);
+  if (!B.orders || !z(a) || !z(b)) return false;
+  const x = nameWords(a), y = nameWords(b);
+  return !!(x.length && y.length && !shareName(x, y));
+}
+// Correo que corresponde a un movimiento del banco: primero el que tenga el mismo nombre
+function pickMail(list, n) {
+  const c = list.filter((x) => x.source === "correo" && sameMove(x, n) && !otherPerson(x, n));
+  if (c.length < 2) return c[0];
+  const w = nameWords(n);
+  return c.find((x) => shareName(nameWords(x), w)) || c[0];
+}
 const findTx = (txs, id) => txs.find((x) => x.id === id) || txs.find((x) => x.pendingId === id || x.emailId === id || x.depAlert === id || x.zelleMail === id);
+
+// Square avisa cada venta por correo. Es solo un aviso: la plata se cuenta cuando Square la deposita en el banco,
+// ya sin la comisión. Así una venta no se suma dos veces.
+const isSquare = (it) => /@(?:[\w-]+\.)*(?:squareup|square)\.com\b/i.test(String(it.from || ""));
+function parseSquare(it) {
+  const subject = String(it.subject || "");
+  const text = String(it.text || "").replace(/[|*#]/g, " ").replace(/\s+/g, " ").trim();
+  if (/transfer|dep[oó]sit|payout|summary|resumen|statement|report|sign.?in|verif|c[oó]digo|password|contraseña|declin|failed|rechaz|dispute|disputa|reminder|recordatorio|invoice sent|factura enviada|refund|reembolso/i.test(subject)) return null;
+  if (!/paid|payment|pago|pagó|sale|venta|received|recibi|order|pedido|receipt|recibo/i.test(subject)) return null;
+  const amt = (subject.match(/\$\s?[\d,]+(?:\.\d{2})?/) || text.match(/(?:total|amount|paid|payment|monto|importe|pag[oó])[^$]{0,40}(\$\s?[\d,]+\.\d{2})/i) || text.match(/\$\s?[\d,]+\.\d{2}/) || []);
+  const amount = Number(String(amt[1] || amt[0] || "").replace(/[^\d.]/g, ""));
+  if (!amount) return null;
+  const who = (subject.match(/^(.{2,50}?)\s+(?:paid|just paid|pagó|sent)\b/i) || subject.match(/\b(?:from|de)\s+([^$,.]{2,50})$/i) || [])[1] || "";
+  const name = `Square${who && !/^(you|usted|tu)$/i.test(who.trim()) ? " de " + who.trim() : ""}`.slice(0, 80);
+  return { id: "s_" + String(it.id).replace(/[^\w-]/g, "").slice(0, 36), date: today(new Date(it.date || Date.now())), amount: r2(amount), name, merchant: name,
+    tag: "Aviso de Square", manualTag: true, source: "square", pending: false };
+}
+
+// ---------------------------------------------------------------- órdenes (hojas de Miami y Houston)
+// El programa de Gmail lee las hojas y manda solo lo necesario: sin teléfonos, direcciones ni cartas.
+const num0 = (x) => { const n = Number(String(x == null ? "" : x).replace(/[^\d.-]/g, "")); return isFinite(n) ? r2(n) : 0; };
+const isDate = (x) => /^\d{4}-\d{2}-\d{2}$/.test(String(x || ""));
+function cleanOrders(list) {
+  const out = new Map();
+  for (const o of (Array.isArray(list) ? list : []).slice(0, 5000)) {
+    const num = String((o && o.num) || "").trim().toUpperCase();
+    if (!/^[A-Z]{2,6}-\d{1,6}$/.test(num)) continue;
+    out.set(num, {
+      num, city: num.startsWith("HOU") ? "Houston" : "Miami",
+      date: isDate(o.date) ? o.date : "", delivery: isDate(o.delivery) ? o.delivery : "",
+      client: String(o.client || "").slice(0, 60), product: String(o.product || "").slice(0, 80),
+      total: num0(o.total), paid: num0(o.paid), due: num0(o.due),
+      state: String(o.state || "").slice(0, 30), delivered: String(o.delivered || "").slice(0, 30),
+    });
+  }
+  return [...out.values()].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+}
+const orderOff = (o) => /cancel|reembols|colabor/i.test(`${o.state} ${o.delivered}`);
+// Órdenes que podrían ser este pago. Solo sugiere; quien toca el botón decide.
+function suggestOrders(t, orders, txs) {
+  if (!orders || t.amount <= 0) return [];
+  const got = {};
+  for (const x of txs || []) if (x.order && x.id !== t.id && x.amount > 0) got[x.order] = (got[x.order] || 0) + x.amount;
+  const eq = (a, b) => b > 0 && Math.abs(a - b) < 0.01;
+  const words = nameWords(t);
+  const out = [];
+  for (const o of orders) {
+    if (orderOff(o) || !o.date) continue;
+    const age = dayN(t.date) - dayN(o.date);
+    if (age < -2 || age > 75 || (got[o.num] || 0) >= o.total - 0.01) continue;
+    let p = 0;
+    if (eq(t.amount, o.due)) p = 5;
+    else if (Math.abs(age) <= 5 && eq(t.amount, o.paid)) p = 5;
+    else if (Math.abs(age) <= 10 && eq(t.amount, o.total)) p = 3;
+    if (!p) continue;
+    const cw = nameWords({ name: /^(cliente|por confirmar)/i.test(o.client) ? "" : o.client });
+    if (cw.length && shareName(words, cw)) p += 10;
+    out.push([p - Math.min(4, Math.abs(age) * 0.1), o]);
+  }
+  return out.sort((a, b) => b[0] - a[0]).slice(0, 4).map((x) => x[1]);
+}
+const cap = (x) => String(x || "").slice(0, 18);
+function orderRows(t, orders, txs) {
+  return suggestOrders(t, orders, txs).map((o) => [{ text: `🌹 ${o.num} · ${cap(o.client) || o.city} · ${money(o.total)}${o.due > 0 ? ` (debe ${money(o.due)})` : ""}`, callback_data: `o|${o.num}|${t.id}`.slice(0, 64) }]);
+}
+function findOrder(text, orders) {
+  const m = String(text || "").trim().match(/^(?:orden\s*)?#?\s*(?:(abba|hou)\s*-?\s*)?0*(\d{1,5})$/i);
+  if (!m) return null;
+  const hou = /hou/i.test(m[1] || "");
+  // un número suelto de menos de 4 cifras puede ser un monto; se pide escribirlo completo (0236 o HOU-0027)
+  if (!m[1] && !/0\d{3}$|\d{4}$/.test(String(text).trim())) return null;
+  return (orders || []).find((o) => (o.city === "Houston") === hou && Number(o.num.split("-")[1]) === Number(m[2])) || null;
+}
+function linkOrder(t, o) {
+  t.order = o.num; t.client = o.city; t.manualTag = true;
+  if (t.source !== "square") { t.tag = "Ingresos"; delete t.splits; }
+  delete t.auto; delete t.asked;
+}
+// Ventas y saldos por ciudad de las órdenes creadas entre dos fechas
+function orderStats(orders, from, to) {
+  const cities = {};
+  let due = 0, dueN = 0;
+  for (const o of orders) {
+    if (orderOff(o)) continue;
+    const c = (cities[o.city] = cities[o.city] || { city: o.city, n: 0, sales: 0, due: 0, dueN: 0 });
+    if (o.due > 0) { c.due = r2(c.due + o.due); c.dueN++; due += o.due; dueN++; }
+    if (o.date >= from && o.date <= to) { c.n++; c.sales = r2(c.sales + o.total); }
+  }
+  return { cities: Object.values(cities).sort((a, b) => b.sales - a.sales), due: r2(due), dueN };
+}
 
 async function ingestEmails(env, items) {
   const s = await settings(env);
   const txs = await getJ(env, "tx", []);
+  const orders = B.orders ? await getJ(env, "orders", []) : null;
+  const mails = String(s.lionMail || "").split(/[,\s]+/).filter(Boolean);
+  const forUs = (it) => { const where = `${it.from || ""} ${it.to || ""} ${String(it.text || it.body || "").slice(0, 3000)}`.toLowerCase(); return mails.some((m) => where.includes(m)); };
   const ids = new Set(txs.flatMap((t) => [t.id, t.emailId, t.depAlert, t.zelleMail].filter(Boolean)));
   const masks = (s.accountMasks || []).filter(Boolean);
   const fresh = [];
   let skipped = 0;
   for (const it of items.slice(0, 100)) {
+    if (B.orders && isSquare(it)) {
+      const q = forUs(it) ? parseSquare(it) : null;
+      if (!q || ids.has(q.id) || q.date < (s.bankFrom || B.bankFrom)) { skipped++; continue; }
+      txs.unshift(q); ids.add(q.id); fresh.push(q);
+      continue;
+    }
     const t = parseAlert(it);
     if (!t) { skipped++; continue; }
     if (ids.has(t.id) || ids.has("e_" + String(it.id).replace(/[^\w-]/g, ""))) { skipped++; continue; }
     // solo cuenta correos que digan claramente que son de la cuenta de Lion (los Zelle sin cuenta los trae Plaid)
     // un Zelle recibido no dice la cuenta: se acepta solo si llegó al correo de Lion (reenviado a este Gmail)
-    const lionZelle = !t.mask && s.lionMail && t.amount > 0 && /zelle|sent you money|te envi[oó] dinero/i.test(`${it.subject || ""} ${String(it.text || it.body || "").slice(0, 1500)}`)
-      && `${it.from || ""} ${it.to || ""} ${String(it.text || it.body || "").slice(0, 3000)}`.toLowerCase().includes(s.lionMail);
+    const lionZelle = !t.mask && s.lionMail && t.amount > 0 && /zelle|sent you money|te envi[oó] dinero/i.test(`${it.subject || ""} ${String(it.text || it.body || "").slice(0, 1500)}`) && forUs(it);
     if (lionZelle) { t.zelleLion = true; if (!/zelle/i.test(t.name)) t.name = t.merchant = `Zelle de ${t.name}`.slice(0, 80); }
     else if (masks.length && (!t.mask || !masks.includes(t.mask))) { skipped++; continue; }
     // avisos de saldo, resumen o estado de cuenta no son movimientos
     if (/balance|saldo|summary|resumen|statement|estado de cuenta|scheduled|programad|overdrawn|sobregir|hold|retenci|not enough|insufficient|fondos insuficientes|submitted|recibimos tu dep|declin|denied|deneg|rechaz|not completed|no se complet|cancel|destinatario|recipient|perfil|profile/i.test(String(it.subject || ""))) { skipped++; continue; }
-    if (t.date < (s.bankFrom || "2026-12-14")) { skipped++; continue; }
+    if (t.date < (s.bankFrom || B.bankFrom)) { skipped++; continue; }
     // Un Zelle de Lion llega dos veces por correo: el aviso de Zelle (con el nombre) y el de "depósito" (con la cuenta).
     // Se queda uno solo, con el nombre de quien envió.
     const isDep = !t.zelleLion && t.mask && t.amount > 0;
     if (t.zelleLion) {
-      const dep = txs.find((x) => x.depAlert && !x.zelleMail && sameMove(x, t));
+      const dep = txs.find((x) => x.depAlert && !x.zelleMail && !x.zelleLion && sameMove(x, t) && !otherPerson(x, t));
       if (dep) {
         dep.zelleMail = t.id; dep.zelleLion = true;
         if (dep.source === "correo") { dep.name = dep.merchant = t.name; if (t.ref) dep.ref = t.ref; }
@@ -438,7 +619,7 @@ async function ingestEmails(env, items) {
       const z = txs.find((x) => (x.zelleLion || x.zelleMail) && !x.depAlert && sameMove(x, t));
       if (z) { z.depAlert = t.id; ids.add(t.id); skipped++; continue; }
     }
-    if (txs.some((x) => x.source === "plaid" && !x.emailId && sameMove(x, t))) { skipped++; continue; } // Plaid ya lo trajo
+    if (txs.some((x) => x.source === "plaid" && !x.emailId && sameMove(x, t) && !otherPerson(x, t))) { skipped++; continue; } // Plaid ya lo trajo
     // dos alertas del mismo movimiento (ej. retiro en cajero + compra con tarjeta): mismo monto el mismo día.
     // Si los dos traen número de transacción y es distinto, son dos movimientos.
     if (txs.some((x) => x.source === "correo" && x.amount === t.amount && x.date === t.date && !(x.ref && t.ref && x.ref !== t.ref))) { skipped++; continue; }
@@ -449,7 +630,7 @@ async function ingestEmails(env, items) {
     fresh.push(t);
   }
   if (fresh.length && s.telegram && s.telegram.chat_id) {
-    for (const t of fresh) { try { await tgAnnounce(env, s, t, null, txs); } catch (e) {} }
+    for (const t of fresh) { try { await tgAnnounce(env, s, t, null, txs, orders); } catch (e) {} }
   }
   txs.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   await putJ(env, "tx", txs);
@@ -507,14 +688,14 @@ const tagEmoji = {
 };
 const em = (tag) => tagEmoji[tag] || "🏷";
 
-function tagKeyboard(s, t, all, txs) {
+function tagKeyboard(s, t, all, txs, orders) {
   const inc = t.amount >= 0;
-  let tags = s.tags.filter((x) => (inc ? x.id !== "Ingresos" && (x.kind === "skip" || x.kind === "in" || /ingreso|ahorro|transfer|otro/i.test(x.id)) : x.id !== "Ingresos" && x.kind !== "in"));
+  let tags = s.tags.filter((x) => x.id !== "Aviso de Square" && (inc ? x.id !== "Ingresos" && (x.kind === "skip" || x.kind === "in" || /ingreso|ahorro|transfer|otro/i.test(x.id)) : x.id !== "Ingresos" && x.kind !== "in"));
   if (!all && !inc) {
     // primero las que más se usan, para que el teclado sea corto
     const use = {};
     for (const o of txs || []) if (o.tag) use[o.tag] = (use[o.tag] || 0) + 1;
-    const generic = (x) => DEFAULT_TAGS.some((d) => d.id === x.id);
+    const generic = (x) => B.tags.some((d) => d.id === x.id);
     tags = tags.slice().sort((a, b) => (use[b.id] || 0) - (use[a.id] || 0) || (generic(a) - generic(b))).slice(0, 9);
   }
   const rows = [];
@@ -524,20 +705,30 @@ function tagKeyboard(s, t, all, txs) {
   if (inc) {
     const cl = s.clients.map((c, i) => ({ text: `💰 ${c}`, callback_data: `c|${i}|${t.id}`.slice(0, 64) }));
     for (let i = cl.length - 1; i >= 0; i -= 2) rows.unshift(cl.slice(Math.max(0, i - 1), i + 1));
+    rows.unshift(...orderRows(t, orders, txs));
     rows.push([{ text: "➕ Otro cliente", callback_data: `C|0|${t.id}`.slice(0, 64) }]);
   } else {
     const more = !all && s.tags.filter((x) => x.id !== "Ingresos" && x.kind !== "in").length > 9;
     rows.push([].concat(more ? [{ text: "📋 Ver todas", callback_data: `m|0|${t.id}`.slice(0, 64) }] : [], [{ text: "➕ Etiqueta nueva", callback_data: `N|0|${t.id}`.slice(0, 64) }]));
   }
-  rows.push([{ text: "🚫 No es de Lion (ignorar)", callback_data: `x|0|${t.id}`.slice(0, 64) }]);
+  rows.push([{ text: `🚫 No es de ${B.short} (ignorar)`, callback_data: `x|0|${t.id}`.slice(0, 64) }]);
   return { inline_keyboard: rows };
 }
 
-async function tgAnnounce(env, s, t, balance, txsForKb) {
+async function tgAnnounce(env, s, t, balance, txsForKb, orders) {
   const known = t.auto === "regla";
   const amt = money(Math.abs(t.amount));
   const saldo = balance ? `\n<i>Saldo: ${money(balance)}</i>` : "";
   const pend = t.pending ? " <i>(pendiente)</i>" : "";
+  if (t.source === "square") {
+    const rows = orderRows(t, orders, txsForKb);
+    const m = await tg(s, "sendMessage", { _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML",
+      text: `🟦 <b>Venta en Square: ${amt}</b>\n${esc(t.name)}\n\n<i>Se cuenta cuando Square la deposite en el banco, ya sin la comisión.</i>${rows.length ? "\n¿De qué orden es?" : "\nSi sabes la orden, respóndeme con el número (ej: 0236 o HOU-0027)."}`,
+      reply_markup: { inline_keyboard: rows } });
+    await rememberAsk(env, m, t.id);
+    t.notified = true;
+    return;
+  }
   if (t.amount >= 0) {
     if (known && t.client && canLearn(t)) {
       await tg(s, "sendMessage", { _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML", text: `💰 <b>Entró ${amt}</b> de ${esc(t.client)}${pend}${saldo}`,
@@ -547,8 +738,8 @@ async function tgAnnounce(env, s, t, balance, txsForKb) {
     }
     const m = await tg(s, "sendMessage", {
       _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML",
-      text: `💰 <b>Entraron ${amt}</b>${pend}\n${esc(who(t))}\n\n¿De quién es? Toca un botón o respóndeme este mensaje.${saldo}`,
-      reply_markup: tagKeyboard(s, t, false, txsForKb),
+      text: `💰 <b>Entraron ${amt}</b>${pend}\n${esc(who(t))}\n\n${B.orders ? "¿De qué orden es? Toca un botón o respóndeme con el número (ej: 0236 o HOU-0027)." : "¿De quién es? Toca un botón o respóndeme este mensaje."}${saldo}`,
+      reply_markup: tagKeyboard(s, t, false, txsForKb, orders),
     });
     await rememberAsk(env, m, t.id);
     t.asked = true;
@@ -609,6 +800,8 @@ function applyTag(s, txs, t, tag, client) {
   return null;
 }
 
+const orderDone = (t, o) => `🌹 <b>${t.source === "square" ? "" : "+"}${money(t.amount)}</b> ${esc(who(t))} → <b>${esc(o.num)}</b> (${esc(o.city)}${o.client ? ", " + esc(o.client) : ""}) ✅`;
+
 async function tgWebhook(req, env, u) {
   const s = await settings(env);
   if (!s.telegram || !s.telegram.token) return new Response("no");
@@ -624,13 +817,25 @@ async function tgWebhook(req, env, u) {
     const txs = await getJ(env, "tx", []);
     const t = findTx(txs, txId);
     if (!t) { await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Ya no encuentro ese movimiento" }); return new Response("ok"); }
+    const orders = B.orders ? await getJ(env, "orders", []) : null;
+    if (kind === "o") {
+      const o = (orders || []).find((x) => x.num === idx);
+      if (!o) { await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Ya no encuentro esa orden" }); return new Response("ok"); }
+      linkOrder(t, o);
+      await putJ(env, "tx", txs);
+      await tg(s, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, parse_mode: "HTML", text: orderDone(t, o),
+        reply_markup: { inline_keyboard: t.source === "square" ? [] : [[{ text: "✏️ Cambiar", callback_data: `e|0|${t.id}`.slice(0, 64) }]] } });
+      await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Guardado" });
+      return new Response("ok");
+    }
+    if (t.source === "square") { await tg(s, "answerCallbackQuery", { callback_query_id: q.id }); return new Response("ok"); }
     if (kind === "e") {
-      await tg(s, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: tagKeyboard(s, t, false, txs) });
+      await tg(s, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: tagKeyboard(s, t, false, txs, orders) });
       await tg(s, "answerCallbackQuery", { callback_query_id: q.id });
       return new Response("ok");
     }
     if (kind === "m") {
-      await tg(s, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: tagKeyboard(s, t, true, txs) });
+      await tg(s, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: tagKeyboard(s, t, true, txs, orders) });
       await tg(s, "answerCallbackQuery", { callback_query_id: q.id });
       return new Response("ok");
     }
@@ -674,7 +879,7 @@ Ej: <i>Salario Ana</i>, <i>Canva</i>, <i>Gasolina</i>`
       const i = txs.indexOf(t);
       if (i >= 0) txs.splice(i, 1);
       await putJ(env, "tx", txs);
-      await tg(s, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, parse_mode: "HTML", text: `🚫 Ignorado: ${esc(who(t))} ${money(Math.abs(t.amount))} (no es de Lion)` });
+      await tg(s, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, parse_mode: "HTML", text: `🚫 Ignorado: ${esc(who(t))} ${money(Math.abs(t.amount))} (no es de ${B.short})` });
       await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Ignorado" });
       return new Response("ok");
     }
@@ -713,7 +918,7 @@ Ej: <i>Salario Ana</i>, <i>Canva</i>, <i>Gasolina</i>`
   const isInvite = s.telegram.chat_id && s.telegram.invite && same(arg, s.telegram.invite) && !chatOk(m.chat.id)
     && Date.now() - (s.telegram.inviteAt || 0) < 48 * 3600e3 && (s.telegram.extra || []).length < 5;
   if (text.startsWith("/start") || isOwnerCode || isInvite) {
-    const welcome = `🦁 <b>Lion Cuentas conectado.</b>\n\nTe aviso cada vez que entre o salga plata. Si no sé qué fue un gasto, te pregunto y tú lo marcas con un botón. Lo que se repite lo aprendo solo.\n\n<b>Comandos</b>\n/semana  cómo va la semana\n/mes  cómo va el mes\n/saldo  saldo del banco\n/pendientes  gastos sin explicar\n/gasto 25 comida almuerzo  anotar a mano\n/ingreso 500 cliente  anotar un pago`;
+    const welcome = `${B.emoji} <b>${B.app} conectado.</b>\n\nTe aviso cada vez que entre o salga plata. Si no sé qué fue un gasto, te pregunto y tú lo marcas con un botón. Lo que se repite lo aprendo solo.\n\n<b>Comandos</b>\n/semana  cómo va la semana\n/mes  cómo va el mes\n/saldo  saldo del banco\n/pendientes  gastos sin explicar\n/gasto 25 comida almuerzo  anotar a mano\n/ingreso 500 cliente  anotar un pago${B.orders ? "\n/porcobrar  órdenes con saldo pendiente" : ""}`;
     const name = (m.from && (m.from.first_name || m.from.username)) || "";
     if (isOwnerCode) {
       s.telegram.chat_id = m.chat.id;
@@ -725,7 +930,7 @@ Ej: <i>Salario Ana</i>, <i>Canva</i>, <i>Gasolina</i>`
       delete s.telegram.invite; delete s.telegram.inviteAt; // cada invitación sirve una sola vez
       await putJ(env, "settings", s);
       await tg(s, "sendMessage", { chat_id: m.chat.id, parse_mode: "HTML", text: welcome });
-      try { await tg(s, "sendMessage", { chat_id: s.telegram.chat_id, text: `👥 ${name || "Alguien"} ya recibe los avisos de Lion Cuentas.` }); } catch (e) {}
+      try { await tg(s, "sendMessage", { chat_id: s.telegram.chat_id, text: `👥 ${name || "Alguien"} ya recibe los avisos de ${B.app}.` }); } catch (e) {}
     } else if (!chatOk(m.chat.id)) {
       await tg(s, "sendMessage", { chat_id: m.chat.id, text: s.telegram.chat_id ? "Este bot es privado. Si te invitaron, escríbeme el código de invitación que sale en el panel." : "Hola 👋 Para conectarme, escríbeme aquí el código que sale en el panel (Ajustes → Telegram)." });
     }
@@ -734,6 +939,7 @@ Ej: <i>Salario Ana</i>, <i>Canva</i>, <i>Gasolina</i>`
   if (!chatOk(m.chat.id)) return new Response("ok");
 
   const txs = await getJ(env, "tx", []);
+  const orders = B.orders ? await getJ(env, "orders", []) : null;
   const say = (html, extra) => tg(s, "sendMessage", Object.assign({ chat_id: m.chat.id, parse_mode: "HTML", text: html }, extra || {}));
 
   // Respuesta a una pregunta: se guarda como nota y, si nombra una etiqueta, se etiqueta
@@ -762,6 +968,17 @@ ${em(tagObj.id)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</
         await putJ(env, "tx", txs);
         await say(`💰 <b>+${money(Math.abs(t.amount))}</b> → <b>${esc(real)}</b> ✅ (cliente nuevo guardado)`);
       }
+      return new Response("ok");
+    }
+    const ord = t && B.orders && t.amount > 0 ? findOrder(text, orders) : null;
+    if (ord) {
+      linkOrder(t, ord);
+      await putJ(env, "tx", txs);
+      await say(orderDone(t, ord));
+      return new Response("ok");
+    }
+    if (t && t.source === "square") {
+      await say("No encontré esa orden. Escríbeme el número completo, por ejemplo <b>0236</b> o <b>HOU-0027</b>.");
       return new Response("ok");
     }
     if (t) {
@@ -795,7 +1012,7 @@ ${em(tagObj.id)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</
       if (tag || client) {
         await say(`📝 Anotado: <b>${esc(who(t))}</b> ${money(Math.abs(t.amount))} → <b>${esc(client || tag.id)}</b>\n<i>"${esc(text)}"</i>${learned ? "\n🧠 Desde ahora lo etiqueto solo." : ""}`);
       } else {
-        await say(`📝 Guardé la nota: <i>"${esc(text)}"</i>\n¿En qué etiqueta lo pongo?`, { reply_markup: tagKeyboard(s, t, false, txs) });
+        await say(`📝 Guardé la nota: <i>"${esc(text)}"</i>\n¿En qué etiqueta lo pongo?`, { reply_markup: tagKeyboard(s, t, false, txs, orders) });
       }
       return new Response("ok");
     }
@@ -804,11 +1021,17 @@ ${em(tagObj.id)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</
   const cmd = text.split(/\s+/)[0].toLowerCase().replace(/@.*/, "");
   if (cmd === "/semana" || cmd === "/mes") {
     const d = today();
-    const from = cmd === "/mes" ? d.slice(0, 8) + "01" : addDays(d, -((dow(d) + 6) % 7));
+    const from = cmd === "/mes" ? d.slice(0, 8) + "01" : addDays(d, -((dow(d) - B.weekStart + 7) % 7));
     const r = summarize(txs, s.tags, from, d);
     const lines = r.byTag.slice(0, 8).map((x) => `${em(x.tag)} ${esc(x.tag)}: <b>${money(x.total)}</b> <i>(${x.pct}%)</i>`).join("\n");
     const cl = r.byClient.map((c) => `💰 ${esc(c.client)}: <b>${money(c.total)}</b>`).join("\n");
     await say(`📊 <b>${cmd === "/mes" ? "Este mes" : "Esta semana"}</b> (desde ${from})\n\n🟢 Entró: <b>${money(r.income)}</b>\n🔴 Salió: <b>${money(r.expenses)}</b>\n${r.net >= 0 ? "✨" : "⚠️"} Ganancia: <b>${money(r.net)}</b>\n\n${cl}\n\n${lines || "Sin gastos todavía."}`);
+    return new Response("ok");
+  }
+  if (cmd === "/porcobrar" && B.orders) {
+    const list = orders.filter((o) => o.due > 0 && !orderOff(o)).sort((a, b) => ((a.delivery || a.date) < (b.delivery || b.date) ? -1 : 1));
+    if (!list.length) { await say(orders.length ? "✅ Nadie debe nada según las hojas." : "Todavía no me han llegado las hojas de órdenes."); return new Response("ok"); }
+    await say(`💵 <b>Por cobrar: ${money(list.reduce((a, o) => a + o.due, 0))}</b> en ${list.length} órdenes\n\n` + list.slice(0, 30).map((o) => `${esc(o.num)} · ${esc(cap(o.client) || o.city)}: <b>${money(o.due)}</b>${o.delivery ? ` <i>(entrega ${o.delivery.slice(8)}/${o.delivery.slice(5, 7)})</i>` : ""}`).join("\n") + (list.length > 30 ? `\n… y ${list.length - 30} más en el panel.` : ""));
     return new Response("ok");
   }
   if (cmd === "/saldo") {
@@ -823,7 +1046,7 @@ ${em(tagObj.id)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</
     if (!pend.length) { await say("✅ No hay nada pendiente. Todo está etiquetado."); return new Response("ok"); }
     await say(`❓ Tengo <b>${pend.length}</b> sin explicar. Te los mando:`);
     for (const t of pend) {
-      const mm = await say(`❓ <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</b> ${esc(who(t))} · ${t.date}`, { reply_markup: tagKeyboard(s, t, false, txs) });
+      const mm = await say(`❓ <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</b> ${esc(who(t))} · ${t.date}`, { reply_markup: tagKeyboard(s, t, false, txs, orders) });
       await rememberAsk(env, mm, t.id, m.chat.id);
     }
     return new Response("ok");
@@ -851,7 +1074,7 @@ ${em(tagObj.id)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</
     });
     return new Response("ok");
   }
-  await say("Comandos: /semana /mes /saldo /pendientes /gasto /ingreso\nPara explicar un gasto, respóndele al mensaje donde te pregunté.");
+  await say(`Comandos: /semana /mes /saldo /pendientes${B.orders ? " /porcobrar" : ""} /gasto /ingreso\nPara explicar un gasto, respóndele al mensaje donde te pregunté.`);
   return new Response("ok");
 }
 
@@ -868,6 +1091,11 @@ const WORDS = {
   Compras: ["ropa", "compra", "regalo", "tienda"],
   Servicios: ["internet", "luz", "agua", "teléfono", "telefono", "renta"],
   "Impuestos y banco": ["impuesto", "banco", "comisión", "comision", "fee"],
+  "Delivery y gasolina": ["gasolina", "delivery", "driver", "envío", "envio", "uber"],
+  "Materiales y extras": ["material", "cinta", "mariposa", "papel", "globo", "peluche", "chocolate", "búcaro", "bucaro"],
+  Renta: ["renta", "alquiler"],
+  Reembolsos: ["reembolso", "refund", "devolución", "devolucion"],
+  Diezmo: ["diezmo"],
   Transferencia: ["transferencia", "pasé a", "pase a", "mi cuenta"],
   Ahorro: ["ahorro", "ahorros"],
 };
@@ -964,10 +1192,10 @@ async function buildReport(env, kind, refDate) {
     const meses = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
     title = `Cierre de ${meses[m - 1]} ${y}`;
   } else {
-    // semana lunes a domingo que termina el domingo de refDate
+    // la semana que contiene refDate (Lion: lunes a domingo; ABBA: domingo a sábado)
     const d = refDate || today();
-    to = addDays(d, dow(d) === 0 ? 0 : 7 - dow(d));
-    from = addDays(to, -6);
+    from = addDays(d, -((dow(d) - B.weekStart + 7) % 7));
+    to = addDays(from, 6);
     pTo = addDays(from, -1);
     pFrom = addDays(pTo, -6);
     title = `Semana del ${from.slice(8)}/${from.slice(5, 7)} al ${to.slice(8)}/${to.slice(5, 7)}`;
@@ -984,6 +1212,13 @@ async function buildReport(env, kind, refDate) {
     balance: plaidStore.items.length ? r2(balance) : null,
     text: narrate(cur, prev, kind),
   };
+  if (B.orders) {
+    const orders = await getJ(env, "orders", []);
+    if (orders.length) {
+      rep.orders = orderStats(orders, from, to);
+      rep.text += " Órdenes nuevas: " + (rep.orders.cities.filter((c) => c.n).map((c) => `${c.city} ${c.n} por ${money(c.sales)}`).join(", ") || "ninguna") + `. Por cobrar hoy: ${money(rep.orders.due)} en ${rep.orders.dueN} órdenes.`;
+    }
+  }
   let reps = await getJ(env, "reports", []);
   reps = [rep].concat(reps.filter((r) => r.id !== rep.id)).slice(0, 120);
   await putJ(env, "reports", reps);
@@ -997,10 +1232,10 @@ async function tgReport(s, rep) {
   const bars = (pct) => "▰".repeat(Math.max(1, Math.round(pct / 10))) + "▱".repeat(Math.max(0, 10 - Math.round(pct / 10)));
   const tags = rep.cur.byTag.slice(0, 10).map((t) => `${em(t.tag)} <b>${esc(t.tag)}</b> ${money(t.total)}\n<code>${bars(t.pct)}</code> ${t.pct}%`).join("\n");
   const cl = rep.cur.byClient.map((c) => `💰 ${esc(c.client)}: <b>${money(c.total)}</b>`).join("\n");
-  const head = rep.kind === "month" ? "🗓 <b>CIERRE DEL MES</b>" : "📈 <b>REPORTE DEL DOMINGO</b>";
-  const html = `${head}\n<b>${esc(rep.title)}</b>\n\n🟢 Entró <b>${money(rep.cur.income)}</b>\n🔴 Salió <b>${money(rep.cur.expenses)}</b>\n${rep.cur.net >= 0 ? "✨" : "⚠️"} Ganancia <b>${money(rep.cur.net)}</b>${rep.balance != null ? `\n🏦 Saldo <b>${money(rep.balance)}</b>` : ""}\n\n${cl}\n\n<b>En qué se fue la plata</b>\n${tags || "Sin gastos."}\n\n🦁 ${esc(rep.text)}`;
+  const head = rep.kind === "month" ? "🗓 <b>CIERRE DEL MES</b>" : `📈 <b>${B.reportTitle}</b>`;
+  const html = `${head}\n<b>${esc(rep.title)}</b>\n\n🟢 Entró <b>${money(rep.cur.income)}</b>\n🔴 Salió <b>${money(rep.cur.expenses)}</b>\n${rep.cur.net >= 0 ? "✨" : "⚠️"} Ganancia <b>${money(rep.cur.net)}</b>${rep.balance != null ? `\n🏦 Saldo <b>${money(rep.balance)}</b>` : ""}\n\n${cl}\n\n<b>En qué se fue la plata</b>\n${tags || "Sin gastos."}\n\n${B.emoji} ${esc(rep.text)}`;
   try {
-    await tg(s, "sendMessage", { _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML", text: html.slice(0, 4000), reply_markup: { inline_keyboard: [[{ text: "Abrir el panel", url: "https://lionsystemsgroup.com/cuentas/" }]] } });
+    await tg(s, "sendMessage", { _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML", text: html.slice(0, 4000), reply_markup: { inline_keyboard: [[{ text: "Abrir el panel", url: B.panel }]] } });
   } catch (e) {}
 }
 
@@ -1008,17 +1243,17 @@ async function sendEmail(env, s, rep) {
   if (!s.resendKey || !s.email) return;
   const rows = rep.cur.byTag.map((t) => `<tr><td style="padding:6px 10px">${t.tag}</td><td style="padding:6px 10px;text-align:right">${money(t.total)}</td><td style="padding:6px 10px;text-align:right;color:#888">${t.pct}%</td></tr>`).join("");
   const html = `<div style="font-family:Helvetica,Arial,sans-serif;background:#0b0b10;color:#f3ede2;padding:28px;border-radius:14px">
-    <div style="color:#D6B25E;letter-spacing:.2em;font-size:11px;text-transform:uppercase">Lion Cuentas</div>
+    <div style="color:#D6B25E;letter-spacing:.2em;font-size:11px;text-transform:uppercase">${B.app}</div>
     <h2 style="margin:6px 0 16px">${rep.title}</h2>
     <p style="font-size:15px;line-height:1.6">${rep.text}</p>
     <p><b style="color:#34E3A0">Entró ${money(rep.cur.income)}</b> · <b style="color:#FF6B8B">Salió ${money(rep.cur.expenses)}</b> · <b>Ganancia ${money(rep.cur.net)}</b></p>
     <table style="border-collapse:collapse;width:100%;background:#15151d;border-radius:10px">${rows}</table>
-    <p style="margin-top:18px"><a style="color:#D6B25E" href="https://lionsystemsgroup.com/cuentas/">Abrir el panel</a></p></div>`;
+    <p style="margin-top:18px"><a style="color:#D6B25E" href="${B.panel}">Abrir el panel</a></p></div>`;
   try {
     await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { authorization: "Bearer " + s.resendKey, "content-type": "application/json" },
-      body: JSON.stringify({ from: s.emailFrom || "Lion Cuentas <onboarding@resend.dev>", to: [s.email], subject: "Lion · " + rep.title, html }),
+      body: JSON.stringify({ from: s.emailFrom || `${B.app} <onboarding@resend.dev>`, to: [s.email], subject: B.short + " · " + rep.title, html }),
     });
   } catch (e) {}
 }
@@ -1032,7 +1267,7 @@ async function handle(req, env) {
 
   if (p === "/" || p === "/status") {
     const auth = await getJ(env, "auth", null);
-    return json(req, { ok: true, version: VERSION, needsSetup: !auth });
+    return json(req, { ok: true, version: VERSION, needsSetup: !auth, brand: B.short });
   }
 
   if (p === "/tg" && req.method === "POST") return tgWebhook(req, env, body);
@@ -1052,6 +1287,21 @@ async function handle(req, env) {
     const s = await settings(env);
     if (!s.ingestKey || !same(p.slice(8), s.ingestKey)) return new Response("no", { status: 403 });
     return json(req, await ingestEmails(env, Array.isArray(body.items) ? body.items : []));
+  }
+
+  if (B.orders && p.startsWith("/orders/") && req.method === "POST") {
+    const s = await settings(env);
+    if (!s.ingestKey || !same(p.slice(8), s.ingestKey)) return new Response("no", { status: 403 });
+    const list = cleanOrders(body.orders);
+    // si una hoja falla o llega vacía, se conserva lo que ya había
+    if (!list.length) return fail(req, 400, "empty", "No llegaron órdenes");
+    const old = await getJ(env, "orders", []);
+    const has = (c) => list.some((o) => o.city === c);
+    const all = list.concat(old.filter((o) => !has(o.city)));
+    if (JSON.stringify(all) !== JSON.stringify(old)) await putJ(env, "orders", all);
+    s.lastOrders = new Date().toISOString();
+    await putJ(env, "settings", s);
+    return json(req, { ok: true, n: all.length });
   }
 
   if (p === "/setup" && req.method === "POST") {
@@ -1104,11 +1354,12 @@ async function handle(req, env) {
 
   try {
     if (p === "/data" && req.method === "GET") {
-      const [s, txs, store, reps] = await Promise.all([settings(env), getJ(env, "tx", []), getJ(env, "plaid", { items: [] }), getJ(env, "reports", [])]);
+      const [s, txs, store, reps, orders] = await Promise.all([settings(env), getJ(env, "tx", []), getJ(env, "plaid", { items: [] }), getJ(env, "reports", []), B.orders ? getJ(env, "orders", []) : undefined]);
       return json(req, {
         settings: publicSettings(s),
         tx: txs,
         reports: reps,
+        orders,
         bank: {
           lastSync: store.lastSync || null,
           items: store.items.map((i) => ({ item_id: i.item_id, institution: i.institution, accounts: i.accounts || [], error: i.error || null })),
@@ -1162,7 +1413,7 @@ async function handle(req, env) {
         return json(req, { settings: publicSettings(s) });
       }
       if (body.test) {
-        await tg(s, "sendMessage", { _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML", text: "🦁 <b>Prueba de Lion Cuentas.</b> Si ves esto, todo funciona." });
+        await tg(s, "sendMessage", { _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML", text: `${B.emoji} <b>Prueba de ${B.app}.</b> Si ves esto, todo funciona.` });
         return json(req, { ok: true });
       }
       const token = String(body.token || "").trim();
@@ -1178,7 +1429,7 @@ async function handle(req, env) {
         { command: "pendientes", description: "Gastos sin explicar" },
         { command: "gasto", description: "Anotar un gasto: /gasto 25 comida" },
         { command: "ingreso", description: "Anotar un pago: /ingreso 500 cliente" },
-      ] });
+      ].concat(B.orders ? [{ command: "porcobrar", description: "Órdenes con saldo pendiente" }] : []) });
       s.telegram = { token, bot: me.username, secret, code: b64url(rnd(9)) };
       await putJ(env, "settings", s);
       return json(req, { settings: publicSettings(s) });
@@ -1187,10 +1438,12 @@ async function handle(req, env) {
     if (p === "/email" && req.method === "POST") {
       const s = await settings(env);
       if (!s.ingestKey || body.rotate) s.ingestKey = b64url(rnd(18));
-      if (typeof body.lionMail === "string") { const lm = body.lionMail.trim().toLowerCase(); if (!lm) delete s.lionMail; else if (/^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/.test(lm)) s.lionMail = lm; }
+      if (typeof body.lionMail === "string") { const lm = body.lionMail.trim().toLowerCase(); if (!lm) delete s.lionMail; else { const ok = lm.split(/[,\s]+/).filter((x) => /^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/.test(x)).slice(0, 4); if (ok.length) s.lionMail = ok.join(", "); } }
+      // hojas de Google con las órdenes: se guarda solo el id, aquí, nunca en el repo
+      if (B.orders && Array.isArray(body.sheets)) s.sheets = body.sheets.map((x) => (String(x).match(/\/d\/([\w-]{20,})/) || String(x).match(/^([\w-]{20,})$/) || [])[1]).filter(Boolean).slice(0, 4);
       if (Array.isArray(body.masks)) s.accountMasks = body.masks.map((m) => String(m).replace(/\D/g, "").slice(-4)).filter((m) => m.length === 4);
       await putJ(env, "settings", s);
-      return json(req, { settings: publicSettings(s), ingestUrl: url.origin + "/ingest/" + s.ingestKey });
+      return json(req, { settings: publicSettings(s), ingestUrl: url.origin + "/ingest/" + s.ingestKey, ordersUrl: B.orders ? url.origin + "/orders/" + s.ingestKey : undefined });
     }
 
     if (p === "/password" && req.method === "POST") {
@@ -1206,8 +1459,8 @@ async function handle(req, env) {
       if (!s.hookKey) { s.hookKey = b64url(rnd(18)); await putJ(env, "settings", s); }
       const r = await plaid(s, "/link/token/create", {
         webhook: url.origin + "/plaid-hook/" + s.hookKey,
-        client_name: "Lion Systems",
-        user: { client_user_id: "lion-owner" },
+        client_name: B.plaidName,
+        user: { client_user_id: B.plaidUser },
         products: ["transactions"],
         transactions: { days_requested: 730 },
         country_codes: ["US"],
@@ -1270,6 +1523,12 @@ async function handle(req, env) {
         if (it.id) {
           const t = txs.find((x) => x.id === it.id);
           if (!t) continue;
+          if (t.source === "square") { delete it.tag; delete it.splits; delete it.client; } // un aviso de Square nunca cuenta como ingreso
+          if (B.orders && it.order !== undefined) {
+            const o = it.order && findOrder(it.order, await getJ(env, "orders", []));
+            if (it.order && !o) return fail(req, 400, "order", "No encontré esa orden. Escribe el número completo, ej: 0236 o HOU-0027");
+            if (o) linkOrder(t, o); else delete t.order;
+          }
           for (const k of ["tag", "client", "note", "orders", "sales", "date", "name", "amount"]) if (it[k] !== undefined) t[k] = k === "amount" || k === "orders" || k === "sales" ? Number(it[k]) : it[k];
           if (it.tag !== undefined) { t.manualTag = true; delete t.auto; if (!Array.isArray(it.splits)) delete t.splits; }
           if (Array.isArray(it.splits)) {
@@ -1355,14 +1614,18 @@ async function handle(req, env) {
 }
 
 export default {
-  fetch: (req, env) => handle(req, env),
+  fetch: (req, env) => { useBrand(env); return handle(req, env); },
   async scheduled(event, env, ctx) {
+    useBrand(env);
     const d = today();
     // Cada hora: revisa el banco (además Plaid avisa al instante por webhook)
     try { await syncAll(env); } catch (e) {}
     const hour = new Date(event.scheduledTime).getUTCHours();
-    // Domingo 23:00 UTC (6-7 p.m. Miami): reporte de la semana (lunes a domingo)
-    if (dow(d) === 0 && hour === 23) await buildReport(env, "week", d);
+    if (B.reportHour) {
+      // ABBA: sábado a las 8 p.m. de Miami, haya o no horario de verano
+      const local = Number(new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "2-digit", hourCycle: "h23" }).format(new Date(event.scheduledTime)));
+      if (dow(d) === 6 && local === B.reportHour) await buildReport(env, "week", d);
+    } else if (dow(d) === 0 && hour === 23) await buildReport(env, "week", d); // Lion: domingo 23:00 UTC (6-7 p.m. Miami)
     // Día 1 a las 12:00 UTC (7-8 a.m. Miami): cierre del mes anterior
     if (d.endsWith("-01") && hour === 12) await buildReport(env, "month", addDays(d, -1));
   },
