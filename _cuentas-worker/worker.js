@@ -201,7 +201,7 @@ function publicSettings(s) {
     clients: s.clients,
     bankFrom: s.bankFrom || "2026-12-14",
     cutoff: s.cutoff || null,
-    emailFeed: { ready: !!s.ingestKey, masks: s.accountMasks || [], last: s.lastEmail || null },
+    emailFeed: { ready: !!s.ingestKey, masks: s.accountMasks || [], lionMail: s.lionMail || "", last: s.lastEmail || null },
     email: s.email || "",
     emailReady: !!s.resendKey,
     telegram: s.telegram ? { bot: s.telegram.bot || "", linked: !!s.telegram.chat_id, user: s.telegram.user || "", link: s.telegram.chat_id ? "" : `https://t.me/${s.telegram.bot}?start=${s.telegram.code}`, code: s.telegram.chat_id ? "" : s.telegram.code,
@@ -374,9 +374,12 @@ function parseAlert(it) {
   const IN = /recibiste|te envi[oó]|sent you|you received|received|dep[oó]sito|deposit|reembolso|refund|abono|credited|cr[eé]dito a tu cuenta|incoming|entrante/i;
   const OUT = /d[eé]bito|debit|transacci[oó]n|transaction|compra|purchase|retiro|withdrawal|enviaste|you sent|sent|pago|payment|wire|giro|transfer|transferencia|cargo|charge/i;
   // la dirección sale del asunto; el cuerpo solo si el asunto no dice nada (los pies de página hablan de depósitos y reembolsos)
-  const isIn = IN.test(subject) ? !(OUT.test(subject) && !/recibiste|received|incoming|entrante|dep[oó]sito|deposit|reembolso|refund/i.test(subject)) : OUT.test(subject) ? false : IN.test(text.slice(0, 400));
+  const isIn = IN.test(subject) ? !(OUT.test(subject) && !/recibiste|received|sent you|te envi[oó]|incoming|entrante|dep[oó]sito|deposit|reembolso|refund/i.test(subject)) : OUT.test(subject) ? false : IN.test(text.slice(0, 400));
   let name =
-    (text.match(/([A-ZÁÉÍÓÚÑ0-9][\w .,&'-]{1,60}?) te envi[oó] dinero/i) || [])[1] ||
+    (text.match(/([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ0-9 .,&'-]{1,60}?) te envi[oó] dinero/) || [])[1] ||
+    (text.match(/([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ0-9 .,&'-]{1,60}?) sent you/) || [])[1] ||
+(text.match(/([A-ZÁÉÍÓÚÑ0-9][\w .,&'-]{1,60}?) te envi[oó] dinero/i) || [])[1] ||
+
     (text.match(/(?:enviaste|le enviaste)(?: dinero)? a ([\w .,&'-]{2,60}?)(?: Estos| Cantidad|$)/i) || [])[1] ||
     (text.match(/you sent \$?[\d,.]+ to ([\w .,&'-]{2,60}?)(?: Here| Amount|$)/i) || [])[1] ||
     pick("comerciante", "merchant", "destinatario", "recipient", "para", "beneficiario", "de ", "from", "descripción", "description") ||
@@ -412,7 +415,11 @@ async function ingestEmails(env, items) {
     if (!t) { skipped++; continue; }
     if (ids.has(t.id) || ids.has("e_" + String(it.id).replace(/[^\w-]/g, ""))) { skipped++; continue; }
     // solo cuenta correos que digan claramente que son de la cuenta de Lion (los Zelle sin cuenta los trae Plaid)
-    if (masks.length && (!t.mask || !masks.includes(t.mask))) { skipped++; continue; }
+    // un Zelle recibido no dice la cuenta: se acepta solo si llegó al correo de Lion (reenviado a este Gmail)
+    const lionZelle = !t.mask && s.lionMail && t.amount > 0 && /zelle|sent you money|te envi[oó] dinero/i.test(`${it.subject || ""} ${String(it.text || it.body || "").slice(0, 1500)}`)
+      && `${it.from || ""} ${it.to || ""} ${String(it.text || it.body || "").slice(0, 3000)}`.toLowerCase().includes(s.lionMail);
+    if (lionZelle) { t.zelleLion = true; if (!/zelle/i.test(t.name)) t.name = t.merchant = `Zelle de ${t.name}`.slice(0, 80); }
+    else if (masks.length && (!t.mask || !masks.includes(t.mask))) { skipped++; continue; }
     // avisos de saldo, resumen o estado de cuenta no son movimientos
     if (/balance|saldo|summary|resumen|statement|estado de cuenta|scheduled|programad|overdrawn|sobregir|hold|retenci|not enough|insufficient|fondos insuficientes|submitted|recibimos tu dep|declin|denied|deneg|rechaz|not completed|no se complet|cancel|destinatario|recipient|perfil|profile/i.test(String(it.subject || ""))) { skipped++; continue; }
     if (t.date < (s.bankFrom || "2026-12-14")) { skipped++; continue; }
@@ -1163,6 +1170,7 @@ async function handle(req, env) {
     if (p === "/email" && req.method === "POST") {
       const s = await settings(env);
       if (!s.ingestKey || body.rotate) s.ingestKey = b64url(rnd(18));
+      if (typeof body.lionMail === "string") { const lm = body.lionMail.trim().toLowerCase(); if (!lm) delete s.lionMail; else if (/^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/.test(lm)) s.lionMail = lm; }
       if (Array.isArray(body.masks)) s.accountMasks = body.masks.map((m) => String(m).replace(/\D/g, "").slice(-4)).filter((m) => m.length === 4);
       await putJ(env, "settings", s);
       return json(req, { settings: publicSettings(s), ingestUrl: url.origin + "/ingest/" + s.ingestKey });
