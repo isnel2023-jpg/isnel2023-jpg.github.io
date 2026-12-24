@@ -1,4 +1,4 @@
-/* ABBA Cuentas: palo de rosa sobre vino oscuro. Lo demás viene de /cuentas/app.css */
+/* ABBA Cuentas: palo de rosa sobre vino oscuro. Lo demás viene de app.css (copia de cuentas/app.css) */
 :root{--bg:#140A0D;--card:rgba(40,20,26,.62);--card2:rgba(54,28,35,.7);--gold:#EFB9BC;--gold2:#FBE3E2;--pink:#FF7D97;--violet:#D98BA0;--mute:#A68C91;--txt:#FFF6F4;--txt2:#E2CDCC}
 .aurora i:nth-child(1){background:radial-gradient(circle,#8E1F3C 0,transparent 65%)}
 .aurora i:nth-child(2){background:radial-gradient(circle,#E3888F 0,transparent 62%)}

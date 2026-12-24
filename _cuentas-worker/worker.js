@@ -76,13 +76,17 @@ const PFC = {
 const BRANDS = {
   lion: {
     app: "Lion Cuentas", short: "Lion", emoji: "🦁", panel: "https://lionsystemsgroup.com/cuentas/",
+    origins: ["https://lionsystemsgroup.com", "https://www.lionsystemsgroup.com", "https://isnel2023-jpg.github.io"],
     plaidName: "Lion Systems", plaidUser: "lion-owner", bankFrom: "2026-12-14",
     tags: DEFAULT_TAGS, rules: DEFAULT_RULES, pfc: PFC, clients: [],
     weekStart: 1, // lunes a domingo
     reportTitle: "REPORTE DEL DOMINGO",
   },
   abba: {
-    app: "ABBA Cuentas", short: "ABBA", emoji: "🌹", panel: "https://lionsystemsgroup.com/cuentas-abba/",
+    app: "ABBA Cuentas", short: "ABBA", emoji: "🌹", panel: "https://cuentas.abbaroses.com/",
+    origins: ["https://cuentas.abbaroses.com"],
+    // abbaroses.com/cuentas solo lleva al panel, que vive en su propia dirección, aparte de la tienda
+    redirectFrom: ["abbaroses.com", "www.abbaroses.com"],
     plaidName: "ABBA Roses", plaidUser: "abba-owner", bankFrom: "2026-12-01",
     tags: [
       { id: "Ingresos", color: "#34E3A0", kind: "in" },
@@ -134,11 +138,10 @@ const b64url = (buf) => b64(buf).replace(/\+/g, "-").replace(/\//g, "_").replace
 const rnd = (n = 16) => crypto.getRandomValues(new Uint8Array(n));
 const r2 = (n) => Math.round(n * 100) / 100;
 
-// Solo el panel de Lion (y pruebas en tu computador) puede hablar con este servidor desde un navegador.
-const ALLOWED_ORIGINS = ["https://lionsystemsgroup.com", "https://www.lionsystemsgroup.com", "https://isnel2023-jpg.github.io"];
+// Solo el panel del negocio (y pruebas en tu computador) puede hablar con este servidor desde un navegador.
 function cors(req) {
   const o = req.headers.get("origin") || "";
-  const ok = ALLOWED_ORIGINS.includes(o) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o);
+  const ok = B.origins.includes(o) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o);
   const h = {
     "access-control-allow-headers": "authorization, content-type",
     "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
@@ -1614,7 +1617,11 @@ async function handle(req, env) {
 }
 
 export default {
-  fetch: (req, env) => { useBrand(env); return handle(req, env); },
+  fetch: (req, env) => {
+    useBrand(env);
+    if (B.redirectFrom && B.redirectFrom.includes(new URL(req.url).hostname)) return Response.redirect(B.panel, 302);
+    return handle(req, env);
+  },
   async scheduled(event, env, ctx) {
     useBrand(env);
     const d = today();

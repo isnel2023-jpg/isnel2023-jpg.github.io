@@ -3,7 +3,23 @@ name = "abba-cuentas"
 main = "worker.js"
 compatibility_date = "2025-10-01"
 workers_dev = true
+# El panel vive en cuentas.abbaroses.com (Cloudflare crea la dirección al publicar).
+# abbaroses.com/cuentas lleva ahí. La tienda no se toca.
+routes = [
+  { pattern = "cuentas.abbaroses.com", custom_domain = true },
+  { pattern = "abbaroses.com/cuentas", zone_name = "abbaroses.com" },
+  { pattern = "abbaroses.com/cuentas/*", zone_name = "abbaroses.com" },
+  { pattern = "www.abbaroses.com/cuentas", zone_name = "abbaroses.com" },
+  { pattern = "www.abbaroses.com/cuentas/*", zone_name = "abbaroses.com" },
+]
 account_id = "64264e15914babe6b0c7036892312dc7"
+
+# El panel usa el mismo programa de Lion: se copia al publicar.
+[build]
+command = "cp ../cuentas/app.js ../cuentas/app.css abba-panel/"
+
+[assets]
+directory = "abba-panel"
 
 [vars]
 BRAND = "abba"
