@@ -371,7 +371,10 @@ function parseAlert(it) {
   const amount = Number(String(amtStr).replace(/[^\d.]/g, ""));
   if (!amount) return null;
   const head = subject + " " + text.slice(0, 400);
-  const isIn = /recibiste|te envió|te envio|sent you|you received|depósito|deposito|deposit|reembolso|refund|abono|credited|crédito a tu cuenta/i.test(head);
+  const IN = /recibiste|te envi[oó]|sent you|you received|received|dep[oó]sito|deposit|reembolso|refund|abono|credited|cr[eé]dito a tu cuenta|incoming|entrante/i;
+  const OUT = /d[eé]bito|debit|transacci[oó]n|transaction|compra|purchase|retiro|withdrawal|enviaste|you sent|sent|pago|payment|wire|giro|transfer|transferencia|cargo|charge/i;
+  // la dirección sale del asunto; el cuerpo solo si el asunto no dice nada (los pies de página hablan de depósitos y reembolsos)
+  const isIn = IN.test(subject) ? !(OUT.test(subject) && !/recibiste|received|incoming|entrante|dep[oó]sito|deposit|reembolso|refund/i.test(subject)) : OUT.test(subject) ? false : IN.test(text.slice(0, 400));
   let name =
     (text.match(/([A-ZÁÉÍÓÚÑ0-9][\w .,&'-]{1,60}?) te envi[oó] dinero/i) || [])[1] ||
     (text.match(/(?:enviaste|le enviaste)(?: dinero)? a ([\w .,&'-]{2,60}?)(?: Estos| Cantidad|$)/i) || [])[1] ||
@@ -411,7 +414,7 @@ async function ingestEmails(env, items) {
     // solo cuenta correos que digan claramente que son de la cuenta de Lion (los Zelle sin cuenta los trae Plaid)
     if (masks.length && (!t.mask || !masks.includes(t.mask))) { skipped++; continue; }
     // avisos de saldo, resumen o estado de cuenta no son movimientos
-    if (/balance|saldo|summary|resumen|statement|estado de cuenta|scheduled|programad|overdrawn|sobregir|hold|retenci|not enough|insufficient|fondos insuficientes|submitted|recibimos tu dep/i.test(String(it.subject || ""))) { skipped++; continue; }
+    if (/balance|saldo|summary|resumen|statement|estado de cuenta|scheduled|programad|overdrawn|sobregir|hold|retenci|not enough|insufficient|fondos insuficientes|submitted|recibimos tu dep|declin|denied|deneg|rechaz|not completed|no se complet|cancel|destinatario|recipient|perfil|profile/i.test(String(it.subject || ""))) { skipped++; continue; }
     if (t.date < (s.bankFrom || "2026-12-14")) { skipped++; continue; }
     if (txs.some((x) => x.source === "plaid" && !x.emailId && sameMove(x, t))) { skipped++; continue; } // Plaid ya lo trajo
     // dos alertas del mismo movimiento (ej. retiro en cajero + compra con tarjeta): mismo monto el mismo día
