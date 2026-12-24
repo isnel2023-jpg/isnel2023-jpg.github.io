@@ -87,7 +87,7 @@ const BRANDS = {
     origins: ["https://cuentas.abbaroses.com"],
     // abbaroses.com/cuentas solo lleva al panel, que vive en su propia dirección, aparte de la tienda
     redirectFrom: ["abbaroses.com", "www.abbaroses.com"],
-    plaidName: "ABBA Roses", plaidUser: "abba-owner", bankFrom: "2026-12-01",
+    plaidName: "ABBA Roses", plaidUser: "abba-owner", bankFrom: "2026-12-27",
     tags: [
       { id: "Ingresos", color: "#34E3A0", kind: "in" },
       { id: "Producción Miami", color: "#FF5C8A" },
@@ -1631,7 +1631,7 @@ export default {
     if (B.reportHour) {
       // ABBA: sábado a las 8 p.m. de Miami, haya o no horario de verano
       const local = Number(new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "2-digit", hourCycle: "h23" }).format(new Date(event.scheduledTime)));
-      if (dow(d) === 6 && local === B.reportHour) await buildReport(env, "week", d);
+      if (dow(d) === 6 && local === B.reportHour && d >= ((await settings(env)).bankFrom || B.bankFrom)) await buildReport(env, "week", d);
     } else if (dow(d) === 0 && hour === 23) await buildReport(env, "week", d); // Lion: domingo 23:00 UTC (6-7 p.m. Miami)
     // Día 1 a las 12:00 UTC (7-8 a.m. Miami): cierre del mes anterior
     if (d.endsWith("-01") && hour === 12) await buildReport(env, "month", addDays(d, -1));
