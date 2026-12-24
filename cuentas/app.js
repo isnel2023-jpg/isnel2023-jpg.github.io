@@ -378,6 +378,8 @@
       `<form class="stack" id="emailForm">
         <label class="muted" style="font-size:.8rem">Últimos 4 números de la cuenta de Lion (puedes poner varias, separadas por coma)</label>
         <input id="emMasks" placeholder="Ej: 4421" value="${esc((ef.masks || []).join(", "))}" inputmode="numeric">
+        <label class="muted" style="font-size:.8rem">Correo donde te llegan los Zelle de Lion (si es otro distinto a este Gmail y lo reenvías aquí)</label>
+        <input id="emLion" type="email" placeholder="Ej: tu@empresa.com" value="${esc(ef.lionMail || "")}" autocomplete="off">
         <button class="btn gold" type="submit">${ef.ready ? "Guardar y ver el programa" : "Crear el programa para Gmail"}</button>
       </form>
       <div id="emailScript"></div>`;
@@ -532,10 +534,10 @@
       e.preventDefault();
       try {
         const masks = $("#emMasks").value.split(/[,\s]+/).filter(Boolean);
-        const r = await call("/email", { body: { masks } });
+        const r = await call("/email", { body: { masks, lionMail: $("#emLion").value.trim() } });
         D.settings = r.settings;
         renderSettings();
-        showScript(r.ingestUrl);
+        showScript(r.ingestUrl, (r.settings.emailFeed || {}).lionMail || "");
       } catch (err) { toast(err.message); }
     }
     if (e.target.id === "plaidForm") {
@@ -597,20 +599,26 @@
     try { const r = await call("/password", { body: { password: $("#newPass").value } }); token = r.token; localStorage.setItem(TK, token); $("#newPass").value = ""; toast("Contraseña cambiada"); } catch (err) { toast(err.message); }
   };
 
-  function gasCode(url) {
+  function gasCode(url, lion) {
     return `// Lion Cuentas · lee las alertas de Chase y las manda al panel. Gratis.
 var LION_URL = ${JSON.stringify(url)};
+var LION_MAIL = ${JSON.stringify(String(lion || "").toLowerCase())};
 
 function lionCuentas() {
   var props = PropertiesService.getScriptProperties();
   var desde = Number(props.getProperty("desde") || (Date.now() - 2 * 86400000));
-  var hilos = GmailApp.search("from:no.reply.alerts@chase.com newer_than:3d", 0, 50);
+  // alertas de Chase, y las que reenvía el correo de Lion (Zelle)
+  var hilos = GmailApp.search('newer_than:3d (from:no.reply.alerts@chase.com OR "no.reply.alerts@chase.com")', 0, 50);
   var items = [];
   hilos.forEach(function (h) {
     h.getMessages().forEach(function (m) {
       if (m.getDate().getTime() <= desde) return;
-      if (String(m.getFrom()).indexOf("alerts@chase.com") < 0) return;
-      items.push({ id: m.getId(), date: m.getDate().toISOString(), subject: m.getSubject(), text: m.getPlainBody().slice(0, 6000) });
+      var de = String(m.getFrom()).toLowerCase();
+      var reenviado = LION_MAIL && de.indexOf(LION_MAIL) >= 0;
+      if (de.indexOf("alerts@chase.com") < 0 && !reenviado) return;
+      var orig = "";
+      try { orig = [m.getHeader("X-Forwarded-For"), m.getHeader("X-Forwarded-To"), m.getHeader("X-Original-To"), m.getHeader("Delivered-To"), m.getHeader("Resent-From")].join(" "); } catch (e) {}
+      items.push({ id: m.getId(), date: m.getDate().toISOString(), subject: m.getSubject(), from: de, to: String(m.getTo()) + " " + orig, text: m.getPlainBody().slice(0, 6000) });
     });
   });
   if (!items.length) return;
@@ -625,8 +633,8 @@ function instalar() {
   lionCuentas();
 }`;
   }
-  function showScript(url) {
-    const code = gasCode(url);
+  function showScript(url, lion) {
+    const code = gasCode(url, lion);
     $("#emailScript").innerHTML = `<ol class="howto">
       <li>En la app de Chase: <b>Perfil → Alertas</b>, en la cuenta de Lion activa por correo: <i>compras con tarjeta</i> (desde $0.01), <i>Zelle enviado y recibido</i>, <i>depósitos</i> y <i>retiros/pagos</i>.</li>
       <li>Abre <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">script.google.com</a> con tu Gmail (el que recibe las alertas).</li>
@@ -714,7 +722,7 @@ function instalar() {
       return { tx: JSON.parse(JSON.stringify(demo.tx)), learned: opts.body.learn ? (t.merchant || t.name).toLowerCase().split(" ")[0] : null };
     }
     if (path === "/tx") { demo.tx.unshift(Object.assign({ id: "d" + Math.random(), source: "manual", manualTag: true }, opts.body)); return { tx: JSON.parse(JSON.stringify(demo.tx)) }; }
-    if (path === "/email") { demo.settings.emailFeed = { ready: true, masks: opts.body.masks || [], last: null }; return { settings: demo.settings, ingestUrl: API + "/ingest/DEMO" }; }
+    if (path === "/email") { demo.settings.emailFeed = { ready: true, masks: opts.body.masks || [], lionMail: opts.body.lionMail || "", last: null }; return { settings: demo.settings, ingestUrl: API + "/ingest/DEMO" }; }
     if (path === "/settings") { Object.assign(demo.settings, opts.body); return { settings: demo.settings }; }
     return { ok: true, sync: { added: 0 } };
   }
