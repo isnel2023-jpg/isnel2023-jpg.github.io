@@ -13,7 +13,7 @@ Las llaves de Plaid, el token del bot y la contraseña se ponen desde el panel (
 
 Mismo `worker.js`, publicado como otro servidor (`BRAND = "abba"`), con base, contraseña y bot propios. No comparte datos con Lion.
 
-1. `npx wrangler kv namespace create ABBA_CUENTAS_DB` y pegar el id en `wrangler.abba.toml`
+1. La base ya existe y su id está en `wrangler.abba.toml`
 2. `npx wrangler deploy -c wrangler.abba.toml` (sube el servidor y el panel de `abba-panel/`; `app.js` y `app.css` se copian de `cuentas/`)
 3. Entrar de una vez a crear la contraseña: hasta que exista, la crea quien entre primero
 

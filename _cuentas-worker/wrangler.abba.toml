@@ -24,11 +24,10 @@ directory = "abba-panel"
 [vars]
 BRAND = "abba"
 
-# Crear la base con:  npx wrangler kv namespace create ABBA_CUENTAS_DB
-# y pegar aquí el id que devuelve. NO usar el id de Lion (wrangler.toml).
+# Base ABBA_CUENTAS_DB, creada el 23 dic 2026. NO usar el id de Lion (wrangler.toml).
 [[kv_namespaces]]
 binding = "DB"
-id = "PEGAR_ID_DE_LA_BASE_DE_ABBA"
+id = "b6755d303dd94678b1bf029df42f531b"
 
 [triggers]
 # Cada hora revisa el banco. Sábado 8 p.m. de Miami = cuadre semanal; día 1 = cierre del mes.
