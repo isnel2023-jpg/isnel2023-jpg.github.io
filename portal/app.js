@@ -491,6 +491,7 @@ function vHoy(){
   const ws=weekStart(k),wk=sumTotal(salesBetween(ws,addDays(ws,6)));
   const ci=(d.checkins||[]).slice().sort((a,b)=>a.t-b.t);
   return `
+  ${carreraPanel()}
   ${teamPanel()}
   ${compPanel()}
   ${aportePanel()}
@@ -2212,12 +2213,39 @@ function otrosStats(m){
   return otrosPay(m).map(o=>`<div class="stat hl"><span class="lbl">${PCT} ganado en ${esc(o.portal)}</span><b>${money(o.comm)}</b><span class="muted">${o.closed} orden${o.closed===1?"":"es"} pagada${o.closed===1?"":"s"} completa${o.closed===1?"":"s"} (${money(o.base)})${o.pendComm?` · ${money(o.pendComm)} por cobrar`:""}</span></div>`).join("");
 }
 
+// ---------- carrera entre empresas (Hoy): lo vendido hoy, en la semana y en el mes por cada floristería ----------
+// Lo calcula el servidor (/carrera) igual que el panel del admin: órdenes nuevas + extras − ajustes, sin canceladas, hora Miami.
+async function loadCarrera(){try{S.car=await P.call("/carrera",{raw:true});const a=document.activeElement;if(S.tab==="hoy"&&!(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName))&&!layer.innerHTML)render()}catch(e){}}
+function carreraPanel(){
+  const c=S.car;if(!c||!c.empresas||c.empresas.length<2)return "";
+  const k=S.carP||"semana",lbl={hoy:"Hoy",semana:"Semana",mes:"Mes"};
+  const fd=(d)=>`${+d.slice(8,10)}/${+d.slice(5,7)}`;
+  const sub={hoy:"Hoy "+fd(c.day),semana:`Lunes ${fd(c.weekStart)} a domingo ${fd(c.weekEnd)}`,mes:fmtMonth(c.month)}[k];
+  const es=[...c.empresas].sort((a,b)=>b[k].total-a[k].total),top=Math.max(1,...es.map(e=>e[k].total));
+  const me=es.find(e=>e.mine),lead=es[0],second=es[1];
+  let msg="";
+  if(lead[k].total===0)msg="Nadie ha vendido todavía. ¡Arranca tú!";
+  else if(lead[k].total===second[k].total)msg="¡Van empatados arriba!";
+  else if(me&&me.id===lead.id)msg=`🔥 Tu empresa va de primera por ${money(lead[k].total-second[k].total)}`;
+  else if(me)msg=`Les faltan ${money(lead[k].total-me[k].total)} para alcanzar a ${esc(lead.name)}`;
+  else msg=`${esc(lead.name)} va de primera por ${money(lead[k].total-second[k].total)}`;
+  return `<section class="panel comp">
+    <div class="panel-h"><h2>🏁 Carrera de empresas</h2><span class="muted">${sub} · hora Miami</span></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">${Object.keys(lbl).map(p=>`<button type="button" class="btn${p===k?" pri":""}" data-carp="${p}">${lbl[p]}</button>`).join("")}</div>
+    <div class="comp-rows">${es.map((e,i)=>`<div class="comp-row${e.mine?" me":""}"><span class="comp-pos">${lead[k].total===0?"·":["🥇","🥈","🥉"][i]||i+1}</span><span class="comp-name">${esc(e.name)}${e.mine?" (tu empresa)":""}<small class="muted">${e[k].orders} orden${e[k].orders===1?"":"es"}</small></span><span class="comp-bar"><i style="width:${Math.round(e[k].total/top*100)}%"></i></span><b class="num">${money(e[k].total)}</b></div>`).join("")}</div>
+    <div class="comp-msg">${msg}</div>
+    <div class="muted" style="font-size:.8rem">Cuenta el dinero vendido por toda la empresa: órdenes nuevas y extras, menos ajustes y canceladas. Se actualiza cada 5 minutos.</div>
+  </section>`;
+}
+function bindCarrera(){view.querySelectorAll("[data-carp]").forEach(b=>b.onclick=()=>{S.carP=b.dataset.carp;render()})}
+
 function vSms(){return window.LionSMS?LionSMS.view():""}
 if(CFG.smsEnabled&&window.LionSMS)LionSMS.watch();
 
 // ---------- binding ----------
 async function copy(text){try{await navigator.clipboard.writeText(text);toast("Copiado");return true}catch(e){toast("Selecciona el texto y cópialo a mano");return false}}
 function bind(){
+  bindCarrera();
   if(S.tab==="sms"&&window.LionSMS)LionSMS.mount(document.getElementById("smsRoot"),{portalName:CFG.companyName||""});
   bindAporte();
   if(S.tab==="crear")bindCrear();
@@ -2318,6 +2346,7 @@ render();
   bootHist(db);
   loadComp();setInterval(loadComp,5*6e4);
   loadTeam();setInterval(loadTeam,5*6e4);
+  loadCarrera();setInterval(loadCarrera,5*6e4);
   if(CFG.contentRole){loadCt();setInterval(loadCt,10*6e4)}
   db.collection("months").onSnapshot(s=>{const m={};s.docs.forEach(d=>m[d.id]=d.data());S.months=m;if(S.tab==="resumen")render()},()=>{});
   try{await db.collection("visits").doc(today()).set({t:Date.now()})}
