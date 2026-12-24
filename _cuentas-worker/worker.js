@@ -301,7 +301,7 @@ async function syncAll(env, opts = {}) {
         const old = byId.get(n.id) || (n.pendingId && (byId.get(n.pendingId) || removedNow.get(n.pendingId)));
         if (n.pendingId && byId.has(n.pendingId)) { byId.delete(n.pendingId); removed++; }
         if (old) {
-          for (const k of ["tag", "client", "note", "orders", "sales", "manualTag", "auto", "notified", "asked", "splits"]) if (old[k] !== undefined) n[k] = old[k];
+          for (const k of ["tag", "client", "note", "orders", "sales", "manualTag", "auto", "notified", "asked", "splits", "emailId"]) if (old[k] !== undefined) n[k] = old[k];
           if (CUT && old.date < CUT && n.date >= CUT) n.date = old.date; // sigue en el periodo cerrado
           if (!old.manualTag) autoTag(n, s);
           modified++;
@@ -400,7 +400,7 @@ const findTx = (txs, id) => txs.find((x) => x.id === id) || txs.find((x) => x.pe
 async function ingestEmails(env, items) {
   const s = await settings(env);
   const txs = await getJ(env, "tx", []);
-  const ids = new Set(txs.map((t) => t.id));
+  const ids = new Set(txs.flatMap((t) => (t.emailId ? [t.id, t.emailId] : [t.id])));
   const masks = (s.accountMasks || []).filter(Boolean);
   const fresh = [];
   let skipped = 0;
