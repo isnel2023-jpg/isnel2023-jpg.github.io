@@ -306,9 +306,19 @@ async function syncAll(env, opts = {}) {
           if (!old.manualTag) autoTag(n, s);
           modified++;
         } else {
-          autoTag(n, s);
-          added++;
-          if (!quiet && n.date >= since) fresh.push(n);
+          // ¿ya llegó por el correo de alerta de Chase? Se une en uno solo y no se avisa otra vez
+          const mail = [...byId.values()].find((x) => x.source === "correo" && sameMove(x, n));
+          if (mail) {
+            for (const k of ["tag", "client", "note", "orders", "sales", "manualTag", "auto", "notified", "asked", "splits"]) if (mail[k] !== undefined) n[k] = mail[k];
+            n.emailId = mail.id;
+            byId.delete(mail.id);
+            if (!n.manualTag) autoTag(n, s);
+            modified++;
+          } else {
+            autoTag(n, s);
+            added++;
+            if (!quiet && n.date >= since) fresh.push(n);
+          }
         }
         byId.set(n.id, n);
       }
@@ -380,6 +390,13 @@ function parseAlert(it) {
   };
 }
 
+// Mismo movimiento visto por el correo de Chase y por Plaid: mismo monto y fechas a 4 días o menos
+const dayN = (d) => Date.parse(d + "T00:00:00Z") / 864e5;
+function sameMove(a, b) {
+  return Math.abs(a.amount - b.amount) < 0.005 && Math.abs(dayN(a.date) - dayN(b.date)) <= 4;
+}
+const findTx = (txs, id) => txs.find((x) => x.id === id) || txs.find((x) => x.pendingId === id || x.emailId === id);
+
 async function ingestEmails(env, items) {
   const s = await settings(env);
   const txs = await getJ(env, "tx", []);
@@ -393,6 +410,7 @@ async function ingestEmails(env, items) {
     if (ids.has(t.id) || ids.has("e_" + String(it.id).replace(/[^\w-]/g, ""))) { skipped++; continue; }
     if (t.mask && masks.length && !masks.includes(t.mask)) { skipped++; continue; } // otra cuenta
     if (t.date < (s.bankFrom || "2026-12-14")) { skipped++; continue; }
+    if (txs.some((x) => x.source === "plaid" && !x.emailId && sameMove(x, t))) { skipped++; continue; } // Plaid ya lo trajo
     autoTag(t, s);
     txs.unshift(t);
     ids.add(t.id);
@@ -572,7 +590,7 @@ async function tgWebhook(req, env, u) {
     if (!chatOk(q.message && q.message.chat.id)) return new Response("ok");
     const [kind, idx, txId] = (q.data || "").split("|");
     const txs = await getJ(env, "tx", []);
-    const t = txs.find((x) => x.id === txId) || txs.find((x) => x.pendingId === txId);
+    const t = findTx(txs, txId);
     if (!t) { await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Ya no encuentro ese movimiento" }); return new Response("ok"); }
     if (kind === "e") {
       await tg(s, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: tagKeyboard(s, t, false, txs) });
@@ -692,7 +710,7 @@ Ej: <i>Salario Ana</i>, <i>Canva</i>, <i>Gasolina</i>`
     let txId = asks[`${m.chat.id}:${m.reply_to_message.message_id}`] || asks[m.reply_to_message.message_id];
     const mode = txId && /^new(tag|cli):/.test(txId) ? txId.slice(0, 6) : null;
     if (mode) txId = txId.slice(7);
-    const t = txId && (txs.find((x) => x.id === txId) || txs.find((x) => x.pendingId === txId));
+    const t = txId && (findTx(txs, txId));
     if (t && mode) {
       const name = text.replace(/\s+/g, " ").trim().slice(0, 30);
       if (!name) return new Response("ok");
