@@ -54,6 +54,49 @@
     document.title = n > 0 ? `(${n}) ${base}` : base;
   }
 
+  // ---------- aviso visible en cualquier pestaña del portal + numerito en la pestaña SMS ----------
+  function tabEl() {
+    return [...document.querySelectorAll("button,a")].find((b) => /^\s*SMS\b/.test(b.textContent || "") && !b.closest("#smsRoot") && !b.closest("#smsAlert"));
+  }
+  function markTab(n) {
+    const t = tabEl(); if (!t) return;
+    let s = t.querySelector(".sms-tabn");
+    if (n > 0) {
+      if (!s) { s = document.createElement("span"); s.className = "sms-tabn"; s.style.cssText = "margin-left:6px;background:#B3261E;color:#fff;border-radius:999px;padding:0 7px;font-size:.75rem;font-weight:700"; t.appendChild(s); }
+      s.textContent = n;
+    } else if (s) s.remove();
+  }
+  const viewing = () => !!(S.root && document.body.contains(S.root));
+  function alertBar(n) {
+    let el = document.getElementById("smsAlert");
+    if (!(n > 0) || viewing() || S.dismissed === n) { if (el) el.remove(); return; }
+    if (!el) {
+      el = document.createElement("div"); el.id = "smsAlert"; el.setAttribute("role", "status");
+      el.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:9999;display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center;width:max-content;max-width:calc(100vw - 32px);box-sizing:border-box;padding:12px 16px;border-radius:12px;background:#141005;color:#FBF8F1;box-shadow:0 8px 24px rgba(0,0,0,.25);font-weight:600";
+      document.body.appendChild(el);
+      el.addEventListener("click", async (e) => {
+        const b = e.target.closest("[data-a]"); if (!b) return;
+        const a = b.dataset.a;
+        if (a === "ver") { const t = tabEl(); if (t) t.click(); else { const r = document.getElementById("smsRoot") || document.getElementById("aSms"); if (r) r.scrollIntoView({ behavior: "smooth" }); } el.remove(); }
+        else if (a === "cerrar") { S.dismissed = S.lastUnread; el.remove(); }
+        else if (a === "notif") { try { await Notification.requestPermission(); } catch (x) {} alertBar(S.lastUnread); }
+      });
+    }
+    const ask = "Notification" in window && Notification.permission === "default";
+    const bs = "border:0;border-radius:8px;padding:6px 12px;font:inherit;font-weight:700;cursor:pointer;";
+    el.innerHTML = `<span>📩 Tienes ${n} mensaje${n === 1 ? "" : "s"} de texto sin leer</span>`
+      + `<button type="button" data-a="ver" style="${bs}background:#D6B25E;color:#141005">Ver SMS</button>`
+      + (ask ? `<button type="button" data-a="notif" style="${bs}background:#F3EDE2;color:#141005">🔔 Activar avisos</button>` : "")
+      + `<button type="button" data-a="cerrar" aria-label="Cerrar aviso" style="${bs}background:transparent;color:#FBF8F1">✕</button>`;
+  }
+  function showUnread(n) { setTitle(n); markTab(n); alertBar(n); }
+  let moQueued = false;
+  new MutationObserver(() => {
+    if (moQueued || !(S.lastUnread > 0)) return;
+    moQueued = true;
+    requestAnimationFrame(() => { moQueued = false; const t = tabEl(); if (t && !t.querySelector(".sms-tabn")) markTab(S.lastUnread); });
+  }).observe(document.documentElement, { childList: true, subtree: true });
+
   // Vigilancia en segundo plano (aunque esté en otra pestaña del portal)
   function watch() {
     if (S.watchTimer) return;
@@ -61,8 +104,8 @@
       try {
         const r = await call("/sms/estado");
         S.gws = r.gateways || S.gws;
-        if (S.lastUnread !== null && r.unread > S.lastUnread && (document.hidden || !(S.root && document.body.contains(S.root)))) notify("Nuevo SMS", "Tienes " + r.unread + " SMS sin leer");
-        S.lastUnread = r.unread; setTitle(r.unread);
+        if (S.lastUnread !== null && r.unread > S.lastUnread && (document.hidden || !viewing())) notify("Nuevo SMS", "Tienes " + r.unread + " SMS sin leer");
+        S.lastUnread = r.unread; showUnread(r.unread);
       } catch (e) {}
     };
     tick(); S.watchTimer = setInterval(tick, POLL_WATCH);
@@ -81,7 +124,7 @@
     S.since = r.now;
     if (nuevos) notify("Nuevo SMS", nuevos === 1 ? "Te escribió un cliente" : nuevos + " conversaciones con mensajes nuevos");
     const un = [...S.convs.values()].reduce((a, c) => a + (c.unread || 0), 0);
-    S.lastUnread = un; setTitle(un);
+    S.lastUnread = un; showUnread(un);
   }
   async function loadMsgs(cid, full) {
     const since = full ? 0 : Math.max(0, (S.msgSince.get(cid) || 0) - 3000);
@@ -96,6 +139,7 @@
   async function markRead(c) {
     if (!c || !c.unread) return;
     c.unread = 0;
+    S.lastUnread = [...S.convs.values()].reduce((a, x) => a + (x.unread || 0), 0); showUnread(S.lastUnread);
     try { await post("/sms/conv", { c: c.id, read: true }); } catch (e) {}
   }
   async function loadMembers(portal) {
@@ -270,6 +314,7 @@
       if (!el) return;
       const first = S.root !== el;
       S.root = el; S.opts = opts || {};
+      const al = document.getElementById("smsAlert"); if (al) al.remove();
       if (first) bindEvents(el);
       paint(true);
       refresh(!S.since);
