@@ -6,6 +6,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { leerEntrega, leerHora, armarRutas } from "./rutas.js";
 import { crearLlaves, altaValida, mandar } from "./avisos.js";
+import { telegram } from "./telegram.js";
 import { ZIPS } from "./zips.js";
 
 const TZ = "America/New_York";
@@ -33,6 +34,7 @@ const b64u = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/
 const rnd = (n) => b64u(crypto.getRandomValues(new Uint8Array(n)));
 const r1 = (n) => Math.round(n * 10) / 10, r2 = (n) => Math.round(n * 100) / 100;
 const txt = (v, n = 200) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+const lt = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); // texto seguro para Telegram
 class Fallo extends Error { constructor(status, code, msg) { super(msg); this.status = status; this.code = code; } }
 const hoy = (t = Date.now()) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(t);
 const minuto = (t = Date.now()) => { const [h, m] = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit" }).format(t).split(":").map(Number); return h * 60 + m; };
@@ -72,7 +74,7 @@ export default {
     return new Response(res.body, { status: res.status, headers: h });
   },
   // cada 5 minutos: ¿hay algo que avisarle al repartidor?
-  async scheduled(ev, env, ctx) { ctx.waitUntil(env.BASE.get(env.BASE.idFromName("lion")).revisarAvisos()); },
+  async scheduled(ev, env, ctx) { ctx.waitUntil(env.BASE.get(env.BASE.idFromName("lion")).revisar()); },
 };
 
 export class Entregas extends DurableObject {
@@ -131,14 +133,15 @@ export class Entregas extends DurableObject {
       const u = new URL(req.url), ruta = req.method + " " + u.pathname.replace(/\/+$/, "");
       await this.inicial();
       if (ruta === "POST /entrar") return Response.json(await this.entrar(req));
+      if (ruta === "POST /telegram") return await this.recibirTg(req, igual);
       const yo = await this.identidad(req);
       const cuerpo = async () => { try { return (await req.json()) || {}; } catch (e) { throw new Fallo(400, "invalid", "Datos no válidos."); } };
       if (req.method === "GET" && u.pathname.startsWith("/foto/")) { if (yo.rol === "vendedor") throw new Fallo(403, "forbidden", "No tienes permiso."); return this.verFoto(u.pathname.slice(6)); }
       const rep = { "GET /ruta": () => this.verRuta(), "POST /millas/leer": () => this.leerMillas(req), "POST /turno/inicio": async () => this.turnoInicio(await cuerpo()), "POST /turno/fin": async () => this.turnoFin(await cuerpo()),
         "POST /viaje/empezar": async () => this.empezarViaje(await cuerpo()), "POST /parada/iniciar": async () => this.iniciar(await cuerpo()), "POST /parada/entregada": async () => this.entregada(await cuerpo()), "POST /parada/fallo": async () => this.noEntregada(await cuerpo()),
         "POST /foto": () => this.subirFoto(req, u.searchParams), "POST /foto/compartida": async () => this.compartida(await cuerpo()), "GET /avisos/llave": async () => ({ llave: (await this.llavesAviso()).publica }), "POST /avisos/alta": async () => this.altaAviso(await cuerpo()), "POST /avisos/baja": async () => this.bajaAviso(await cuerpo()), "POST /gasolina": async () => this.pedirGasolina(await cuerpo()) };
-      const ven = { "POST /sync": async () => this.sync(yo, await cuerpo()), "GET /agenda": () => this.agenda(yo), "POST /agenda/consulta": async () => this.consulta(await cuerpo()), "POST /agenda/hora": async () => this.cambiarHora(yo, await cuerpo()) };
-      const adm = { "GET /admin": () => this.admin(u.searchParams.get("dia")), "POST /admin/ajustes": async () => this.guardarAjustes(await cuerpo()), "POST /admin/orden": async () => this.adminOrden(await cuerpo()), "POST /admin/pagado": async () => this.pagado(await cuerpo()), "POST /admin/turno": async () => this.adminTurno(await cuerpo()), "POST /admin/gasolina": async () => this.adminGasolina(await cuerpo()) };
+      const ven = { "POST /sync": async () => this.sync(yo, await cuerpo()), "GET /agenda": () => this.agenda(yo), "POST /agenda/consulta": async () => this.consulta(await cuerpo()), "POST /agenda/cambio": async () => this.cambioOrden(yo, await cuerpo()), "POST /agenda/hora": async () => this.cambiarHora(yo, await cuerpo()) };
+      const adm = { "GET /admin": () => this.admin(u.searchParams.get("dia")), "POST /admin/ajustes": async () => this.guardarAjustes(await cuerpo()), "POST /admin/orden": async () => this.adminOrden(await cuerpo()), "POST /admin/pagado": async () => this.pagado(await cuerpo()), "POST /admin/turno": async () => this.adminTurno(await cuerpo()), "POST /admin/gasolina": async () => this.adminGasolina(await cuerpo()), "POST /admin/visto": async () => { const b = await cuerpo(); this.poner("novedades", this.leer("novedades", []).map((x) => (x.k === b.k ? { ...x, visto: Date.now() } : x))); return { ok: true }; }, "POST /admin/telegram": async () => this.adminTg(await cuerpo(), u.origin, Fallo) };
       const f = (yo.rol === "repartidor" && rep[ruta]) || (yo.rol !== "repartidor" && ven[ruta]) || (yo.rol === "admin" && adm[ruta]);
       if (!f) throw rep[ruta] || ven[ruta] || adm[ruta] ? new Fallo(403, "forbidden", "No tienes permiso.") : new Fallo(404, "not_found", "No existe.");
       return Response.json(await f());
@@ -170,17 +173,19 @@ export class Entregas extends DurableObject {
 
   // ---------------------------------------------------------------- órdenes de los portales
   async sync(yo, b) {
+    const nuevas = [];
     const ws = yo.rol === "admin" ? EMPRESAS.filter((w) => !b.w || b.w === w) : [null];
     for (const w of ws) {
       const cur = "cursor:" + (w || yo.marcas.slice().sort().join(",")), desde = b.todo ? 0 : Math.max(0, this.leer(cur, 0) - 3000);
       const r = await this.env.PORTAL.fetch(`${PORTAL}/docs?cols=sales&since=${desde}${w ? "&w=" + w : ""}`, { headers: { authorization: "Bearer " + yo.token } });
       if (!r.ok) throw new Fallo(502, "portal", "El portal no respondió al leer las órdenes.");
       const j = await r.json();
-      for (const d of j.docs || []) if (d.col === "sales") this.recibir(String(d.id), d.data || {});
+      for (const d of j.docs || []) if (d.col === "sales" && this.recibir(String(d.id), d.data || {})) nuevas.push(String(d.id));
       for (const d of j.deleted || []) if (d.reason !== "archivo") { const o = this.orden(d.id); if (o && o.estado === "pendiente") { o.src.cancelada = true; this.guardar(o); } }
       if (j.now) this.poner(cur, j.now);
     }
     await this.ubicar();
+    if (nuevas.length) this.alFondo(() => this.avisarNuevas(nuevas));
     // lo que el portal debe marcar como entregado (se ofrece a un solo navegador cada 2 minutos) y el estado de cada orden
     const estados = {}, entregadas = [];
     for (const id of (Array.isArray(b.ids) ? b.ids : []).slice(0, 300)) {
@@ -193,13 +198,36 @@ export class Entregas extends DurableObject {
     }
     return { estados, entregadas };
   }
-  recibir(id, data) {
+  recibir(id, data) { // devuelve true si es una entrega nueva que hay que avisar
     const e = leerEntrega(data), o = this.orden(id);
     if (!e) { if (o && o.estado === "pendiente") { o.src.cancelada = true; this.guardar(o); } return; }
-    if (!o) { if (!e.cancelada && !e.cerrada && (!e.dia || e.dia >= hoy())) this.guardar({ id, src: e, estado: "pendiente" }); return; }
+    if (!o) { if (!e.cancelada && !e.cerrada && (!e.dia || e.dia >= hoy())) { const o = this.unirTg(id, e) || { id, src: e, estado: "pendiente" }; this.guardar(o); return !o.deTg; } return; }
+    if (e.cancelada && !o.src.cancelada && o.estado === "pendiente") this.alFondo(() => this.publicar(e.marca, `❌ Cancelaron el delivery #${e.no.replace(/[<>&]/g, "")} de ${NOMBRE[e.marca]}. Ya salió del calendario.`));
     // si el portal cambió un dato, el cambio nuevo gana sobre la corrección vieja
     for (const k of ["dia", "direccion", "recibe", "recibeTel", "hora"]) if (o.ov && e[k] !== o.src[k]) delete o.ov[k];
-    o.src = e; this.guardar(o);
+    if (o.ov && e.millas !== o.src.millas) delete o.ov.millas;
+    const antes = this.ef(o); o.src = e; this.guardar(o);
+    if (["pendiente", "en_camino"].includes(o.estado) && this.viva(o) && antes.direccion && this.ef(o).direccion !== antes.direccion) this.novedad(o, "El portal", `Cambió la dirección: de ${antes.direccion} a ${this.ef(o).direccion || "vacía"}.${e.marca === "gaby" ? ` Millas de la orden: ${e.millas || "faltan"}.` : ""}`);
+  }
+  // Cambio de dirección o problema: le queda al administrador en el panel y le llega por Telegram
+  novedad(o, quien, t) {
+    this.poner("novedades", [{ k: rnd(6), id: o.id, no: o.src.no, marca: o.src.marca, t: Date.now(), quien, txt: t, visto: 0 }, ...this.leer("novedades", [])].slice(0, 60));
+    this.alFondo(() => this.publicar(null, `🔔 <b>${lt(quien)} · #${lt(o.src.no)} de ${NOMBRE[o.src.marca]}</b>\n${lt(t)}`));
+  }
+  async cambioOrden(yo, b) {
+    const o = this.orden(b.id); if (!o || !this.viva(o) || !["pendiente", "en_camino"].includes(o.estado)) throw new Fallo(409, "no", "Esa entrega ya se hizo o ya no está.");
+    if (yo.rol !== "admin" && !yo.marcas.includes(NOMBRE[o.src.marca].toLowerCase())) throw new Fallo(403, "forbidden", "Esa orden es de la otra empresa.");
+    const quien = yo.nombre || "El vendedor", nota = txt(b.nota, 300), dir = txt(b.direccion); let t = nota, aviso = "";
+    if (dir) {
+      const mi = r1(Number(b.millas)); if (!/\d/.test(dir) || dir.length < 10) throw new Fallo(400, "invalid", "Escribe la dirección completa, con número, calle, ciudad y ZIP.");
+      if (o.src.marca === "gaby" && !(mi > 0 && mi < 500)) throw new Fallo(400, "millas", "Pon las millas exactas de ida a la dirección nueva.");
+      const antes = this.ef(o).direccion, g = await this.buscar(dir); if (!g || g.no) aviso = "El mapa no encontró esa dirección. Revisa que esté bien escrita.";
+      const x = this.orden(o.id); x.ov = { ...(x.ov || {}), direccion: dir, ...(mi > 0 ? { millas: mi } : {}) }; x.cambios = [...(x.cambios || []), { t: Date.now(), quien, txt: "Dirección: " + dir + (mi > 0 ? ` · ${mi} millas` : "") }].slice(-20); this.guardar(x);
+      t = `Cambió la dirección${antes ? ` de ${antes}` : ""} a ${dir}.${mi > 0 ? ` Son ${mi} millas de ida.` : ""}${nota ? " " + nota : ""}`;
+      this.ctx.waitUntil(this.avisar("Cambió una dirección", `Orden #${o.src.no}. Abre tu portal y mira la dirección nueva antes de salir.`, "cambio").catch(() => {}));
+    } else if (!nota) throw new Fallo(400, "invalid", "Cuenta qué pasó.");
+    this.novedad(o, quien, t);
+    return { ok: true, aviso, tel: this.ajustes().gasTel, texto: `Orden #${o.src.no} de ${NOMBRE[o.src.marca]}: ${t}` };
   }
 
   // ---------------------------------------------------------------- mapa
@@ -367,7 +395,7 @@ export class Entregas extends DurableObject {
     const ini = this.millas(b), u = this.ultima();
     if (u && ini.mi < u) throw new Fallo(409, "menor", `La última vez el carro marcaba ${u.toLocaleString("en-US")} millas. No puede marcar menos: revisa el número.`);
     if (u && ini.mi - u > 300 && !b.confirmar) throw new Fallo(409, "confirmar", `La última vez marcaba ${u.toLocaleString("en-US")} y ahora ${ini.mi.toLocaleString("en-US")}. ¿Seguro que está bien?`);
-    this.poner("turno:" + d, { dia: d, ini, fin: null, antes: u || null }); return { ok: true };
+    this.poner("turno:" + d, { dia: d, ini, fin: null, antes: u || null }); this.alFondo(() => this.publicar(null, `🟢 El repartidor empezó el turno. El carro marca ${ini.mi.toLocaleString("en-US")} millas.`)); return { ok: true };
   }
   turnoFin(b) {
     const d = esDia(b.dia) ? b.dia : hoy(), t = this.leer("turno:" + d);
@@ -380,7 +408,7 @@ export class Entregas extends DurableObject {
     const peros = [n > 300 && `serían ${n} millas en el día`, faltan && `quedan ${faltan} entregas sin hacer`, fotos && `faltan ${fotos} fotos por mandar al grupo`].filter(Boolean);
     if (peros.length && !b.confirmar) throw new Fallo(409, "confirmar", "Ojo: " + peros.join(" y ") + ". ¿Cerrar el turno de todos modos?");
     t.fin = fin; t.rutas = r1(this.leer("rutas:" + d, 0)); if (peros.length) t.nota = peros.join(" · ");
-    this.poner("turno:" + d, t); return { ok: true, recorridas: n };
+    this.poner("turno:" + d, t); this.alFondo(() => this.publicar(null, `🏁 Terminó el turno. El carro recorrió ${n} millas y quedó en ${fin.mi.toLocaleString("en-US")}.${t.nota ? " Ojo: " + t.nota + "." : ""}`)); return { ok: true, recorridas: n };
   }
   enTurno() { const t = this.leer("turno:" + hoy()); if (!t || t.fin) throw new Fallo(409, "turno", t ? "Ya cerraste el turno de hoy." : "Primero empieza el turno con la foto de las millas."); }
   empezarViaje(b) {
@@ -417,13 +445,13 @@ export class Entregas extends DurableObject {
     const foto = this.sql.exec("SELECT 1 FROM fotos WHERE orden=? AND tipo='entrega'", o.id).toArray().length;
     if (!foto && !txt(b.sinFoto)) throw new Fallo(400, "foto", "Falta la foto de la entrega.");
     Object.assign(o, { estado: "entregada", fin: this.cuando(b), recibio: txt(b.recibio, 80), cobro: Math.max(0, r2(Number(b.cobro) || 0)), metodo: txt(b.metodo, 30), sinFoto: foto ? "" : txt(b.sinFoto), motivo: "" });
-    this.cobrar(o); this.guardar(o); return { ok: true };
+    this.cobrar(o); this.guardar(o); this.alFondo(() => this.publicar(o.src.marca, `✅ Entregado #${lt(o.src.no)} de ${NOMBRE[o.src.marca]}${o.recibio ? ". Recibió " + lt(o.recibio) : ""}.${o.cobro ? ` Cobró $${o.cobro}.` : ""}${o.sinFoto ? " Sin foto: " + lt(o.sinFoto) + "." : ""}`)); return { ok: true };
   }
   noEntregada(b) {
     const { o, en } = this.enActiva(b.id); if (o.estado === "fallida") return { ok: true };
     if (!en) throw new Fallo(409, "no", "Esa entrega no está en la ruta que llevas.");
     if (!txt(b.motivo)) throw new Fallo(400, "invalid", "Cuenta qué pasó.");
-    Object.assign(o, { estado: "fallida", fin: this.cuando(b), motivo: txt(b.motivo) }); this.guardar(o); return { ok: true };
+    Object.assign(o, { estado: "fallida", fin: this.cuando(b), motivo: txt(b.motivo) }); this.guardar(o); this.alFondo(() => this.publicar(o.src.marca, `⚠️ No se pudo entregar #${lt(o.src.no)} de ${NOMBRE[o.src.marca]}: ${lt(o.motivo)}`)); return { ok: true };
   }
   async subirFoto(req, q) {
     const o = this.orden(q.get("orden")); if (!o) throw new Fallo(404, "not_found", "Esa entrega ya no está.");
@@ -445,6 +473,10 @@ export class Entregas extends DurableObject {
     const k = await this.llavesAviso(), muertos = [];
     for (const s of this.leer("avisos", [])) try { const r = await mandar(s, k, { titulo, texto, tag }, 1800); if (r === 404 || r === 410) muertos.push(s.endpoint); else if (r >= 300) console.warn("aviso:", r); } catch (e) { console.warn("aviso:", e.message); }
     if (muertos.length) this.poner("avisos", this.leer("avisos", []).filter((x) => !muertos.includes(x.endpoint)));
+  }
+  async revisar() {
+    await this.inicial();
+    for (const f of [() => this.revisarAvisos(), () => this.revisarTg(minuto())]) try { await f(); } catch (e) { console.error(e && e.stack); }
   }
   async revisarAvisos() {
     const a = this.ajustes(), m = minuto(), d = hoy(); if (!this.leer("avisos", []).length || m < a.inicio - 30 || m > a.fin + 60) return;
@@ -471,7 +503,7 @@ export class Entregas extends DurableObject {
   gasolina() { return this.leer("gasolina", []); }
   pedirGasolina(b) {
     const xs = this.gasolina(); if (xs.some((x) => !x.dada)) return { ok: true }; // ya hay una pedida
-    const t = this.cuando(b); this.poner("gasolina", [{ id: rnd(6), t, dia: hoy(t), cuando: txt(b.cuando, 60), monto: this.ajustes().gasolina, dada: 0 }, ...xs].slice(0, 200)); return { ok: true };
+    const t = this.cuando(b); this.poner("gasolina", [{ id: rnd(6), t, dia: hoy(t), cuando: txt(b.cuando, 60), monto: this.ajustes().gasolina, dada: 0 }, ...xs].slice(0, 200)); const G = this.ajustes(); this.alFondo(() => this.publicar(null, `⛽ El repartidor necesita gasolina: $${G.gasolina}${b.cuando ? " (" + lt(txt(b.cuando, 60)).toLowerCase() + ")" : ""}.${G.zelle ? " Zelle: " + lt(G.zelle) : ""}`)); return { ok: true };
   }
   adminGasolina(b) {
     const xs = this.gasolina(), m = Number(b.monto); if (b.monto !== undefined && !(m > 0 && m < 1000)) throw new Fallo(400, "invalid", "Revisa el monto.");
@@ -490,7 +522,7 @@ export class Entregas extends DurableObject {
       this.trafico = 1; const g = this.punto(this.ef(o).direccion), de = this.punto(a.gabyRecogida || a.base);
       if (g?.p && de?.p) { const i = this.tramo(de.p, g.p), v = vuelta ? this.tramo(g.p, de.p) : null; mapa = r1(i.mi + (v ? v.mi : 0)); aprox = !!(i.aprox || g.aprox); }
     }
-    const puestas = millas ?? (o.src.millas || null), mi = puestas == null ? mapa : r1(puestas);
+    const puestas = millas ?? (o.ov?.millas || o.src.millas || null), mi = puestas == null ? mapa : r1(puestas);
     o.cargo = { dia: hoy(o.fin || Date.now()), millas: mi, tarifa: a.tarifa, total: mi == null ? null : r2(mi * a.tarifa), modo: a.modo, de: millas != null ? "admin" : puestas != null ? "orden" : "mapa", mapa, aprox: puestas == null && aprox, pagado: o.cargo?.pagado || 0 };
   }
   cuenta() {
@@ -584,9 +616,9 @@ export class Entregas extends DurableObject {
   async admin(dia) {
     dia = esDia(dia) ? dia : hoy(); const a = this.ajustes(), { googleKey, ...pub } = a, act = this.activa();
     const filas = this.ordenes(dia, dia).map((o) => ({ ...this.detalle(o.id), cerradaPortal: o.src.cerrada, cancelada: o.src.cancelada, excluida: !!o.ov?.excluir, cargo: o.cargo || null, cambios: o.cambios || [] }));
-    return { hoy: hoy(), ahora: minuto(), dia, ajustes: { ...pub, google: !!googleKey, clave: !!this.leer("clave") }, plan: await this.plan(dia), activa: act && act.dia === dia ? act : null, ordenes: filas,
+    return { hoy: hoy(), ahora: minuto(), dia, ajustes: { ...pub, google: !!googleKey, clave: !!this.leer("clave"), telegram: this.verTg() }, plan: await this.plan(dia), activa: act && act.dia === dia ? act : null, ordenes: filas,
       atrasadas: this.sql.exec("SELECT v FROM ordenes WHERE dia<? AND (dia='' OR dia>=?)", hoy(), masDias(hoy(), -30)).toArray().map((r) => JSON.parse(r.v)).filter((o) => this.viva(o) && o.estado !== "entregada").map((o) => this.detalle(o.id)),
-      turnos: this.turnos(31), cuenta: this.cuenta(), gasolina: this.gasolina().slice(0, 40), agenda: await this.verAgenda() };
+      turnos: this.turnos(31), cuenta: this.cuenta(), gasolina: this.gasolina().slice(0, 40), novedades: this.leer("novedades", []).filter((x) => !x.visto), agenda: await this.verAgenda() };
   }
   async guardarAjustes(b) {
     const a = this.leer("ajustes", {}), n = (k, min, max) => { if (b[k] !== undefined) { const v = Number(b[k]); if (!(v >= min && v <= max)) throw new Fallo(400, "invalid", "Revisa el valor de " + k + "."); a[k] = v; } };
@@ -622,3 +654,4 @@ export class Entregas extends DurableObject {
     t.ini.mi = ini; if (fin != null) t.fin = { ...(t.fin || { t: Date.now(), foto: null, leido: null }), mi: fin }; t.corregido = Date.now(); this.poner("turno:" + b.dia, t); return { ok: true };
   }
 }
+Object.assign(Entregas.prototype, telegram);

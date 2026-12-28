@@ -43,7 +43,7 @@
     const fila = (o) => {
       const d = A.dias[o.dia] || { viajes: [], sin: [] }, vi = d.viajes.findIndex((v) => v.paradas.some((p) => p.id === o.id)), p = vi >= 0 ? d.viajes[vi].paradas.find((x) => x.id === o.id) : null, mia = A.marcas.includes(o.marca);
       const est = o.estado === "en_camino" ? '<span class="pill on">En camino</span>' : d.sin.includes(o.id) ? '<span class="pill bad">Falta la dirección</span>' : p ? `<span class="pill">Ruta ${vi + 1} · llega ${hora(p.llega)}</span>${p.tarde > 2 ? ` <span class="pill bad">${p.tarde} min tarde</span>` : ""}${p.fuera ? ' <span class="pill bad">Fuera del turno</span>' : ""}` : "";
-      return `<div class="row"><div class="main"><div class="t" style="white-space:normal">${o.hora == null ? "Sin hora" : (o.desde != null ? hora(o.desde) + " a " : "") + hora(o.hora)} · ${esc([o.zona, o.zip].filter(Boolean).join(" ") || "zona sin confirmar")}</div><div class="s" style="white-space:normal">${sello(o.marca)} #${esc(o.no || "s/n")} ${est}</div></div>${mia && o.marca === "gaby" && o.estado === "pendiente" ? `<div class="acts"><button class="btn sm" type="button" data-ehora="${esc(o.id)}">Cambiar hora</button></div>` : ""}</div>`;
+      return `<div class="row" style="flex-wrap:wrap"><div class="main" style="flex:1 1 190px"><div class="t" style="white-space:normal">${o.hora == null ? "Sin hora" : (o.desde != null ? hora(o.desde) + " a " : "") + hora(o.hora)} · ${esc([o.zona, o.zip].filter(Boolean).join(" ") || "zona sin confirmar")}</div><div class="s" style="white-space:normal">${sello(o.marca)} #${esc(o.no || "s/n")} ${est}</div></div>${mia && o.marca === "gaby" && o.estado === "pendiente" ? `<div class="acts"><button class="btn sm" type="button" data-ehora="${esc(o.id)}">Cambiar hora</button><button class="btn sm" type="button" data-ecambio="${esc(o.id)}" data-no="${esc(o.no || "s/n")}">Avisar a Isnel</button></div>` : ""}</div>`;
     };
     // calendario: un día a la vez, hora por hora, con las entregas de las dos empresas
     const porHoras = () => {
@@ -59,10 +59,31 @@
       <form class="f" data-econsulta><div class="fld"><label for="ecZ">¿Delivery nuevo? ZIP o dirección</label><input id="ecZ" name="zona" required placeholder="33166" autocomplete="off"></div><div class="fld"><label for="ecD">Día</label><input id="ecD" name="dia" type="date" required min="${A.hoy}" value="${A.hoy}"></div><div style="align-self:end"><button class="btn pri" type="submit">Ver la mejor hora</button></div></form><div data-econres>${consulta || ""}</div>
       ${porHoras()}`;
   }
+  // Una orden ya subida no se edita: el vendedor avisa el cambio, el repartidor lo ve y a Isnel le llega
+  function novedad(id, no, recargar) {
+    const m = document.createElement("div"); m.className = "modal"; m.setAttribute("role", "dialog"); m.setAttribute("aria-modal", "true"); m.setAttribute("aria-label", "Avisar a Isnel");
+    m.innerHTML = `<div class="card2"><h2>Orden #${esc(no)}: avisar a Isnel</h2><form class="f"><div class="fld full"><label for="nvT">Qué pasó</label><select id="nvT" name="tipo"><option value="dir">Cambió la dirección</option><option value="otro">Hay otro problema</option></select></div>
+      <div class="fld full" data-dir><label for="nvD">Dirección nueva, completa</label><input id="nvD" name="direccion" maxlength="200" placeholder="Número, calle, apto, ciudad, FL, ZIP" autocomplete="off"></div>
+      <div class="fld" data-dir><label for="nvM">Millas exactas, solo ida</label><input id="nvM" name="millas" type="number" inputmode="decimal" min="0.1" step="0.1"></div>
+      <div class="fld full"><label for="nvN" data-nota>Algo más (opcional)</label><textarea id="nvN" name="nota" rows="3" maxlength="300"></textarea></div>
+      <p class="errmsg full" role="alert" style="margin:0"></p><div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" type="submit">Avisar</button><button class="btn" type="button" data-x>Cancelar</button></div></form></div>`;
+    document.body.appendChild(m); const f = m.querySelector("form"), E = f.elements, err = f.querySelector(".errmsg"), quitar = () => m.remove(), es = () => E.tipo.value === "dir";
+    const ver = () => { f.querySelectorAll("[data-dir]").forEach((x) => { x.hidden = !es(); }); E.direccion.required = E.millas.required = es(); E.nota.required = !es(); f.querySelector("[data-nota]").textContent = es() ? "Algo más (opcional)" : "Cuenta el problema"; };
+    E.tipo.onchange = ver; ver(); m.querySelector("[data-x]").onclick = quitar; E.direccion.focus();
+    f.onsubmit = async (e) => {
+      e.preventDefault(); const b = f.querySelector('[type="submit"]'); b.disabled = true; err.textContent = "";
+      try {
+        const r = await api("/agenda/cambio", { id, nota: E.nota.value, ...(es() ? { direccion: E.direccion.value, millas: E.millas.value } : {}) }), n = String(r.tel || "").replace(/\D/g, "");
+        m.querySelector(".card2").innerHTML = `<h2>Listo, quedó anotado</h2><p style="margin:0">Le sale a Isnel en su panel${es() ? " y el repartidor ya ve la dirección nueva" : ""}.</p>${r.aviso ? `<p class="errmsg" style="margin:0">${esc(r.aviso)}</p>` : ""}<div style="display:flex;gap:8px;flex-wrap:wrap">${n.length >= 10 ? `<a class="btn pri" target="_blank" rel="noopener" href="https://wa.me/${n.length === 10 ? "1" + n : n}?text=${encodeURIComponent(r.texto)}">Mandárselo por WhatsApp</a>` : ""}<button class="btn" type="button">Cerrar</button></div>`;
+        m.querySelector("button").onclick = quitar; recargar().catch(() => {});
+      } catch (x) { err.textContent = x.message; b.disabled = false; }
+    };
+  }
   async function accionAgenda(t, recargar, pintar) {
     const d = t.dataset;
     if (d.edia) { diaVisto = d.edia; pintar(); return true; }
     if (d.ecopia) { copiar(mensajes[d.ecopia] || ""); return true; }
+    if (d.ecambio) { novedad(d.ecambio, d.no, recargar); return true; }
     const id = d.emover || d.ehora; if (!id) return false;
     const h = d.emover ? d.h : prompt("¿A qué hora queda? Por ejemplo: 4:00 pm"); if (!h) return true;
     t.disabled = true; try { await api("/agenda/hora", { id, hora: h }); toast("Hora cambiada. El repartidor ya la ve."); await recargar(); } catch (e) { toast(e.message); t.disabled = false; }
@@ -161,6 +182,12 @@
     }, () => {});
     setInterval(sincronizar, 60000);
     setInterval(calendario, 500);
+    // “Subir orden” de Gaby: si lleva delivery, van la dirección y las millas exactas. Sin eso no se guarda.
+    document.addEventListener("submit", (e) => {
+      const f = e.target, mi = f.querySelector && f.querySelector('input[id$="Mi"]'), d = mi && datosOrden(f); if (!d || d.marca !== "gaby") return;
+      const dir = f.querySelector('input[id$="Dir"]'), falta = !dir.value.trim() ? [dir, "Falta la dirección del delivery."] : !(Number(mi.value) > 0) ? [mi, "Pon las millas exactas del delivery, solo ida."] : null;
+      if (falta) { e.preventDefault(); e.stopImmediatePropagation(); toast(falta[1]); falta[0].focus(); }
+    }, true);
     document.addEventListener("click", (e) => { const b = e.target.closest("[data-ecalh],[data-ecalmi]"); if (b) poner(b); });
   }
 
@@ -203,6 +230,7 @@
         return `<tr><td>${corto(t.dia)}</td><td class="r">${num(t.ini.mi)}<small class="muted" style="display:block">${horaT(t.ini.t)}</small></td><td class="r">${t.fin ? `${num(t.fin.mi)}<small class="muted" style="display:block">${horaT(t.fin.t)}</small>` : "—"}</td><td class="r"><b>${k == null ? "—" : num(k)}</b></td><td class="r">${t.rutas ?? "—"}</td><td style="white-space:normal">${esc(ojo.join(" · "))}</td><td>${t.ini.foto ? `<button class="btn sm" type="button" data-foto="${t.ini.foto}" data-t="Millas al empezar">Foto inicial</button>` : ""} ${t.fin && t.fin.foto ? `<button class="btn sm" type="button" data-foto="${t.fin.foto}" data-t="Millas al terminar">Foto final</button>` : ""} <button class="btn sm ghost" type="button" data-turno="${t.dia}">Corregir</button></td></tr>`;
       };
       caja.innerHTML = `<section class="panel"><div class="panel-h"><h2>🚚 Entregas</h2><span class="muted"><a href="/repartidor/" target="_blank" rel="noopener">Abrir el portal del repartidor</a></span></div>
+        ${(D.novedades || []).map((x) => `<div class="banner" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between"><span>🔔 <b>${esc(x.quien)} · #${esc(x.no || "s/n")}</b> ${esc(x.txt)}</span><button class="btn sm" type="button" data-visto="${esc(x.k)}">Visto</button></div>`).join("")}
         ${faltan.length ? `<div class="banner">Para empezar falta ${faltan.join(" y ")}. Se ponen abajo, en Ajustes.</div>` : D.plan.aviso ? `<div class="banner">${esc(D.plan.aviso)}</div>` : ""}
         ${(D.gasolina || []).filter((x) => !x.dada).map((x) => `<div class="banner" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span>⛽ El repartidor pide gasolina${x.cuando ? ` (${esc(x.cuando.toLowerCase())})` : ""}: <b>${money(x.monto)}</b>${a.zelle ? ` · Zelle: <b>${esc(a.zelle)}</b>` : ""}</span><button class="btn sm ok" type="button" data-gasdi="${x.id}">Ya se los di</button></div>`).join("")}
         ${D.atrasadas.length ? `<h3 style="margin:0">Quedaron pendientes</h3><div class="list">${D.atrasadas.map((o) => orden({ ...o, falta: o.dia ? "Era para " + corto(o.dia) : "Falta la fecha" })).join("")}</div>` : ""}
@@ -219,11 +247,17 @@
         ${det("gaby", "Cuenta de Gaby Flowers por milla", D.cuenta.length ? D.cuenta.map(semana).join("") : '<div class="empty">Cuando el repartidor entregue una orden de Gaby, aparece aquí con sus millas.</div>')}
         ${det("carro", "Millas del carro", D.turnos.length ? `<div class="scroll"><table class="t"><thead><tr><th>Día</th><th class="r">Empezó</th><th class="r">Terminó</th><th class="r">Recorrió</th><th class="r">Según las rutas</th><th>Revisar</th><th></th></tr></thead><tbody>${D.turnos.map(filaTurno).join("")}</tbody></table></div>` : '<div class="empty">Todavía no ha empezado ningún turno.</div>')}
         ${det("gasolina", "Gasolina", tablaGas(D.gasolina || [], a))}
+        ${det("telegram", "Bot de Telegram", formTg(a.telegram), !a.telegram || !a.telegram.chats.length)}
         ${det("ajustes", "Ajustes", formAjustes(a), faltan.length > 0)}</section>`;
       caja.querySelectorAll("details").forEach((x) => (x.ontoggle = () => (abiertos[x.dataset.k] = x.open)));
     }
     const hm = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
     const campo = (n, l, v, extra = "", full) => `<div class="fld ${full ? "full" : ""}"><label for="ea_${n}">${l}</label><input id="ea_${n}" name="${n}" value="${esc(v)}" ${extra}></div>`;
+    const ROL = { todo: "Todo (Lion)", gaby: "Gaby Flowers", abba: "ABBA Roses" };
+    const formTg = (t) => `${t ? `<p style="margin:0 0 10px">Conectado: <a href="https://t.me/${esc(t.bot)}" target="_blank" rel="noopener">@${esc(t.bot)}</a>. Manda a cada quien su enlace: lo abre y toca Iniciar.</p>
+      ${Object.keys(ROL).map((r) => `<p style="margin:0 0 8px"><b>${ROL[r]}</b><br><a href="https://t.me/${esc(t.bot)}?start=${esc(t.codigos[r])}" target="_blank" rel="noopener">Entrar</a> · <a href="https://t.me/${esc(t.bot)}?startgroup=${esc(t.codigos[r])}" target="_blank" rel="noopener">Poner en un grupo</a> · <button class="btn sm" type="button" data-tgcopia="https://t.me/${esc(t.bot)}?start=${esc(t.codigos[r])}">Copiar enlace</button></p>`).join("")}
+      ${t.chats.length ? `<p class="lbl" style="margin:12px 0 6px">Reciben avisos</p>${t.chats.map((c) => `<p style="margin:0 0 6px">${esc(c.nombre)} <span class="muted">· ${ROL[c.rol]}</span> <button class="btn sm" type="button" data-tgquita="${esc(c.id)}">Quitar</button></p>`).join("")}` : ""}` : `<p style="margin:0 0 10px">En Telegram abre <a href="https://t.me/BotFather" target="_blank" rel="noopener">BotFather</a>, escribe /newbot, ponle un nombre y pega aquí la clave que te da.</p>`}
+      <form class="f" data-tg autocomplete="off">${campo("token", t ? "Cambiar de bot (pega la clave nueva)" : "Clave del bot", "", 'required autocomplete="off" placeholder="123456789:AA…"', true)}<div class="full"><button class="btn ${t ? "" : "pri"}" type="submit">Conectar</button></div></form>`;
     const formAjustes = (a) => `<form class="f" data-ajustes autocomplete="off">
       ${campo("nombre", "Nombre del repartidor", a.nombre)}${campo("clave", a.clave ? "Contraseña nueva (vacío: no cambia)" : "Contraseña del repartidor", "", 'type="text" minlength="6" autocomplete="off"')}
       ${campo("base", "Dirección del taller (de donde sale el carro)", a.base, 'placeholder="Número, calle, ciudad, FL, ZIP"', true)}${campo("gabyRecogida", "Si las flores de Gaby se recogen en otro lugar, ponlo aquí", a.gabyRecogida, 'placeholder="Vacío: salen del mismo taller"', true)}
@@ -252,6 +286,9 @@
       if (d.volver) return manda("/admin/orden", { id: d.volver, excluir: false });
       if (d.copiac) return copiar(cuentas[d.copiac]);
       if (d.pago) return manda("/admin/pagado", { semana: d.pago });
+      if (d.visto) return manda("/admin/visto", { k: d.visto });
+      if (d.tgcopia) return copiar(d.tgcopia);
+      if (d.tgquita) return confirm("¿Quitar este chat? Su enlace deja de servir.") && manda("/admin/telegram", { quitar: d.tgquita });
       if (d.gasdi) return manda("/admin/gasolina", { id: d.gasdi });
       if ("gasnueva" in d) return manda("/admin/gasolina", { nueva: true });
       if (d.gasborra) return confirm("¿Borrar este registro de gasolina?") && manda("/admin/gasolina", { id: d.gasborra, borrar: true });
@@ -264,6 +301,7 @@
     const leerC = (t) => t.split("\n").map((l) => l.match(/^\s*([^,:\d+(]*?)[\s,:]*([\d+(][\d\s().+-]*)?$/)).filter((m) => m && m[1]).map((m) => ({ nombre: m[1], tel: m[2] || "" }));
     caja.addEventListener("submit", async (e) => {
       e.preventDefault(); const f = e.target; if ("econsulta" in f.dataset) { consulta = await consultar(f); return; }
+      if ("tg" in f.dataset) { const b = f.querySelector("button"); b.disabled = true; try { await api("/admin/telegram", { token: f.elements.token.value.trim() }); abiertos.telegram = true; document.activeElement?.blur(); await cargar(); toast("Bot conectado"); } catch (x) { toast(x.message); b.disabled = false; } return; }
       const v = Object.fromEntries(new FormData(f)), msg = f.querySelector("[data-ajmsg]"), b = f.querySelector('[type="submit"]'), min = (x) => { const [h, m] = x.split(":").map(Number); return h * 60 + m; };
       b.disabled = true; msg.textContent = "Guardando…"; msg.className = "";
       try { const r = await api("/admin/ajustes", { ...v, inicio: min(v.inicio), fin: min(v.fin), grupos: { gaby: v.g_gaby, abba: v.g_abba, general: v.g_general }, contactos: { gaby: leerC(v.c_gaby), abba: leerC(v.c_abba) }, instrucciones: v.instrucciones.split("\n") }); abiertos.ajustes = !!r.aviso; await cargar(); toast(r.aviso || "Ajustes guardados"); }
