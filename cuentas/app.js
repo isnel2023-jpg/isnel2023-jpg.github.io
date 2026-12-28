@@ -110,6 +110,9 @@
   const skip = (t) => D.tagMap[t.tag] && D.tagMap[t.tag].kind === "skip";
   const CUT = () => (D.settings.cutoff && D.settings.cutoff.date) || "";
   const isPend = (t) => (!CUT() || t.date >= CUT()) && (t.asked || (t.source !== "manual" && !t.manualTag && t.auto !== "regla"));
+  // en ABBA un Zelle que entra es una venta: solo falta decir la ciudad
+  const isSale = (t) => BR.orders && t.amount > 0 && t.source !== "square" && /zelle/i.test(`${t.merchant || ""} ${t.name || ""}`);
+  const tagName = (id) => (BR.orders && id === "Ingresos" ? "Ventas" : id);
   // un movimiento dividido cuenta como varias partes
   const parts = (t) => (Array.isArray(t.splits) && t.splits.length ? t.splits.map((p) => Object.assign({}, t, { tag: p.tag, amount: t.amount < 0 ? -Math.abs(p.amount) : Math.abs(p.amount) })) : [t]);
 
@@ -275,7 +278,7 @@
     return `<li class="tx" style="--c:${c}" data-id="${esc(t.id)}">
       <div class="av">${av}</div>
       <div class="nm"><b>${esc(t.merchant || t.name)}</b><span>${when}${t.client ? " · " + esc(t.client) : ""}${t.order ? " · 🌹 " + esc(t.order) : ""}${t.source === "manual" ? " · a mano" : ""}${t.note ? ` · <span class="note">“${esc(t.note)}”</span>` : ""}${t.pending ? '<span class="pend">PENDIENTE</span>' : ""}</span></div>
-      ${t.source === "square" ? `<span class="pill" style="--c:${c}" title="Se cuenta cuando Square la deposita">🟦 Aviso de Square</span>` : `<button class="pill ${pend ? "ask" : ""}" style="--c:${c}" data-pick="${esc(t.id)}">${pend ? "❓ ¿Qué fue?" : (EMO[t.tag] || "🏷") + " " + esc(t.client && t.amount >= 0 ? t.client : t.tag)}</button>`}
+      ${t.source === "square" ? `<span class="pill" style="--c:${c}" title="Se cuenta cuando Square la deposita">🟦 Aviso de Square</span>` : `<button class="pill ${pend ? "ask" : ""}" style="--c:${c}" data-pick="${esc(t.id)}">${pend ? (isSale(t) ? "💰 Venta · ¿ciudad?" : "❓ ¿Qué fue?") : (EMO[t.tag] || "🏷") + " " + esc(t.client && t.amount >= 0 ? t.client : tagName(t.tag))}</button>`}
       <div class="amt ${t.amount >= 0 ? "in" : "out"}">${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount)).slice(t.amount < 0 ? 1 : 0)}${t.source === "manual" ? `<button class="del" data-del="${esc(t.id)}" title="Borrar">✕</button>` : ""}</div>
     </li>`;
   }
@@ -285,7 +288,7 @@
     const pend = D.tx.filter(isPend).length;
     $("#tagChips").innerHTML = `<button class="chip ${!st.tag ? "on" : ""}" data-t="">Todos</button>` +
       (pend ? `<button class="chip ${st.tag === "?" ? "on" : ""}" style="--c:#FF5C8A" data-t="?"><i></i>Por explicar (${pend})</button>` : "") +
-      tags.map((t) => `<button class="chip ${st.tag === t.id ? "on" : ""}" style="--c:${t.color}" data-t="${esc(t.id)}"><i></i>${esc(t.id)}</button>`).join("");
+      tags.map((t) => `<button class="chip ${st.tag === t.id ? "on" : ""}" style="--c:${t.color}" data-t="${esc(t.id)}"><i></i>${esc(tagName(t.id))}</button>`).join("");
     const q = st.q.toLowerCase();
     const list = D.tx.filter((t) => (!st.tag || (st.tag === "?" ? isPend(t) : t.tag === st.tag)) && (!q || `${t.name} ${t.merchant} ${t.tag} ${t.client || ""} ${t.note || ""} ${t.amount}`.toLowerCase().includes(q)));
     $("#txList").innerHTML = list.slice(0, 300).map(txRow).join("");
