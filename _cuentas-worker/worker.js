@@ -122,6 +122,7 @@ const BRANDS = {
       GENERAL_SERVICES: "Otros", TRANSPORTATION: "Delivery y gasolina", RENT_AND_UTILITIES: "Renta",
     }),
     clients: ["Miami", "Houston", "Square"],
+    cities: ["Miami", "Houston"], // un Zelle que entra es pago de cliente: solo se pregunta la ciudad
     weekStart: 0, // domingo a sábado, como el cuadre de los sábados
     reportHour: 20, // sábado 8 p.m. de Miami
     reportTitle: "CUADRE DEL SÁBADO",
@@ -765,6 +766,15 @@ const tagEmoji = {
 };
 const em = (tag) => tagEmoji[tag] || "🏷";
 
+// ¿Es un Zelle de un cliente? (solo en negocios con ciudades)
+const isSale = (t) => !!B.cities && t.amount > 0 && t.source !== "square" && /zelle/i.test(`${t.merchant || ""} ${t.name || ""}`);
+// Teclado corto para esos pagos: la ciudad y nada más
+function cityKeyboard(s, t) {
+  const row = B.cities.map((c) => ({ text: `💰 ${c}`, callback_data: `c|${s.clients.indexOf(c)}|${t.id}`.slice(0, 64) })).filter((b) => !b.callback_data.startsWith("c|-1"));
+  return { inline_keyboard: [row, [{ text: "✏️ No es de un cliente", callback_data: `e|0|${t.id}`.slice(0, 64) }]] };
+}
+const askKeyboard = (s, t, txs, orders) => (isSale(t) ? cityKeyboard(s, t) : tagKeyboard(s, t, false, txs, orders));
+
 function tagKeyboard(s, t, all, txs, orders) {
   const inc = t.amount >= 0;
   let tags = s.tags.filter((x) => x.id !== "Aviso de Square" && (inc ? x.id !== "Ingresos" && (x.kind === "skip" || x.kind === "in" || /ingreso|ahorro|transfer|otro/i.test(x.id)) : x.id !== "Ingresos" && x.kind !== "in"));
@@ -782,7 +792,7 @@ function tagKeyboard(s, t, all, txs, orders) {
   if (inc) {
     const cl = s.clients.map((c, i) => ({ text: `💰 ${c}`, callback_data: `c|${i}|${t.id}`.slice(0, 64) }));
     for (let i = cl.length - 1; i >= 0; i -= 2) rows.unshift(cl.slice(Math.max(0, i - 1), i + 1));
-    rows.unshift(...orderRows(t, orders, txs));
+    if (!isSale(t)) rows.unshift(...orderRows(t, orders, txs));
     rows.push([{ text: "➕ Otro cliente", callback_data: `C|0|${t.id}`.slice(0, 64) }]);
   } else {
     const more = !all && s.tags.filter((x) => x.id !== "Ingresos" && x.kind !== "in").length > 9;
@@ -844,6 +854,13 @@ async function tgAnnounce(env, s, t, balance, txsForKb, orders) {
       await tg(s, "sendMessage", { _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML", text: `💰 <b>Entró ${amt}</b> de ${esc(t.client)}${pend}${saldo}`,
         reply_markup: { inline_keyboard: [[{ text: "✏️ No es de ahí, cambiar", callback_data: `e|0|${t.id}`.slice(0, 64) }]] } });
       t.notified = true;
+      return;
+    }
+    if (isSale(t)) {
+      const m = await tg(s, "sendMessage", { _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML",
+        text: `💰 <b>Entró ${amt}</b> · pago de cliente${pend}\n${esc(who(t))}\n\n¿${B.cities.join(" o ")}?${saldo}`, reply_markup: cityKeyboard(s, t) });
+      await rememberAsk(env, m, t.id);
+      t.asked = true;
       return;
     }
     const m = await tg(s, "sendMessage", {
@@ -1032,7 +1049,7 @@ Ej: <i>Salario Ana</i>, <i>Canva</i>, <i>Gasolina</i>`
     const sign = t.amount >= 0 ? "+" : "−";
     const head = `${em(tag)} <b>${sign}${money(Math.abs(t.amount))}</b> ${esc(who(t))} → <b>${esc(client || tag)}</b> ✅`;
     const already = s.rules.some((r) => r.match === merchantKey(t));
-    const kb = learned || already || !canLearn(t) ? { inline_keyboard: [] } : {
+    const kb = isSale(t) ? { inline_keyboard: [[{ text: "✏️ Cambiar", callback_data: `e|0|${t.id}`.slice(0, 64) }]] } : learned || already || !canLearn(t) ? { inline_keyboard: [] } : {
       inline_keyboard: [[
         { text: "🧠 Siempre así", callback_data: `r|0|${t.id}`.slice(0, 64) },
         { text: "Solo esta vez", callback_data: `n|0|${t.id}`.slice(0, 64) },
@@ -1190,7 +1207,7 @@ ${em(tagObj.id)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</
     if (!pend.length) { await say("✅ No hay nada pendiente. Todo está etiquetado."); return new Response("ok"); }
     await say(`❓ Tengo <b>${pend.length}</b> sin explicar. Te los mando:`);
     for (const t of pend) {
-      const mm = await say(`❓ <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</b> ${esc(who(t))} · ${t.date}`, { reply_markup: tagKeyboard(s, t, false, txs, orders) });
+      const mm = await say(`❓ <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</b> ${esc(who(t))} · ${t.date}`, { reply_markup: askKeyboard(s, t, txs, orders) });
       await rememberAsk(env, mm, t.id, m.chat.id);
     }
     return new Response("ok");
