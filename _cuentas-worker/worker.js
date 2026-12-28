@@ -508,7 +508,8 @@ function parseAlert(it) {
   let name =
     (text.match(/([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ0-9 .,&'-]{1,60}?) te envi[oó] dinero/) || [])[1] ||
     (text.match(/([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ0-9 .,&'-]{1,60}?) sent you/) || [])[1] ||
-(text.match(/([A-ZÁÉÍÓÚÑ0-9][\w .,&'-]{1,60}?) te envi[oó] dinero/i) || [])[1] ||
+    // nombres en minúscula o con tilde ("Zelle® payment Ana Peña sent you money"), sin el título que va antes
+    ((text.match(/([\p{L}\p{N}][\p{L}\p{N} .,&'’-]{1,60}?) (?:te envi[oó] dinero|sent you money)/iu) || [])[1] || "").replace(/^(?:zelle )?(?:payment|pago con zelle|pago) /i, "") ||
 
     (text.match(/(?:enviaste|le enviaste)(?: dinero)? a ([\w .,&'-]{2,60}?)(?: Estos| Cantidad|$)/i) || [])[1] ||
     (text.match(/you sent \$?[\d,.]+ to ([\w .,&'-]{2,60}?)(?: Here| Amount|$)/i) || [])[1] ||
