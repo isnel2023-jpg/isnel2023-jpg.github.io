@@ -21,8 +21,8 @@ npx wrangler deploy
 Primero se publica el servidor y después la página. Para comprobar: `https://lion-entregas.lionsystems.workers.dev/ruta`
 debe responder `Entra con tu contraseña.`
 
-Los datos privados no van en el repo. Se escriben en el panel (Entregas > Ajustes) o, la primera vez, con un secreto
-que el servidor lee solo si todavía no hay ajustes guardados:
+Los datos privados no van en el repo. Se escriben en el panel (Entregas > Ajustes) o con un secreto
+que el servidor aplica una sola vez cada vez que cambia (solo toca los campos que trae):
 
 ```
 npx wrangler secret put INICIAL

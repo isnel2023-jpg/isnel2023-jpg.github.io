@@ -188,10 +188,11 @@
   function pantProblema() {
     const o = pant.o; return `<section class="card"><h1>¿Tienes un problema?</h1><p>Esta orden es de <b>${esc(o.empresa)}</b>. Comunícate con ${((R.contactos || {})[o.marca] || []).map((c) => esc(c.nombre)).join(" o ") || "la oficina"}.</p>${contactos(o.marca, `Hola, tengo un problema con la orden #${o.no} de ${o.empresa} (${o.recibe || o.cliente}, ${o.direccion}): `)}<button class="btn lnk" type="button" data-a="volver">Volver</button></section>`;
   }
-  const pantGasolina = () => `<section class="card"><h1>⛽ Gasolina</h1><p>Avisa y te dan <b>${plata(R.gasolina.monto)}</b> para tanquear. ¿Para cuándo la necesitas?</p>${["Ahora mismo", "Hoy más tarde", "Para mañana"].map((x) => `<button class="btn" type="button" data-gas="${x}">${x}</button>`).join("")}<button class="btn lnk" type="button" data-a="volver">Volver</button></section>`;
+  const gasWa = (x) => { const G = R.gasolina; return `https://wa.me/${tel(G.tel)}?text=${encodeURIComponent(`Hola, ${R.nombre ? "soy " + R.nombre + ". " : ""}Necesito gasolina para el carro${x ? " (" + x.toLowerCase() + ")" : ""}. Son ${plata(G.monto)}.${G.zelle ? " Mi Zelle: " + G.zelle : ""}`)}`; };
+  const pantGasolina = () => `<section class="card"><h1>⛽ Gasolina</h1><p>Avisa y te dan <b>${plata(R.gasolina.monto)}</b> para tanquear. ¿Para cuándo la necesitas?</p><p class="mut">Se abre WhatsApp con el mensaje escrito. Solo toca enviar.</p>${["Ahora mismo", "Hoy más tarde", "Para mañana"].map((x) => (R.gasolina.tel ? `<a class="btn" target="_blank" rel="noopener" data-gas="${x}" href="${gasWa(x)}">${x}</a>` : `<button class="btn" type="button" data-gas="${x}">${x}</button>`)).join("")}<button class="btn lnk" type="button" data-a="volver">Volver</button></section>`;
   function gasolina() {
     const G = R.gasolina; if (!G) return ""; const u = G.ultima, enCola = cola.some((c) => c.ruta === "/gasolina");
-    if (enCola || (u && !u.dada)) return `<section class="card"><h2>⛽ Gasolina pedida</h2><p class="mut">${u && u.cuando ? esc(u.cuando) + ". " : ""}Ya sale en la oficina. Para que te respondan más rápido, escríbeles:</p>${contactos("abba", `Hola, necesito gasolina para el carro${u && u.cuando ? " (" + u.cuando.toLowerCase() + ")" : ""}. Son ${plata(G.monto)}.`)}</section>`;
+    if (enCola || (u && !u.dada)) return `<section class="card"><h2>⛽ Gasolina pedida</h2><p class="mut">${u && u.cuando ? esc(u.cuando) + ". " : ""}Ya sale en la oficina.</p>${G.tel ? `<a class="btn sm" target="_blank" rel="noopener" href="${gasWa(u && u.cuando)}">💬 Escribir otra vez por WhatsApp</a>` : contactos("abba", `Hola, necesito gasolina para el carro. Son ${plata(G.monto)}.`)}</section>`;
     return `${u ? `<p class="nota">⛽ Te dieron ${plata(u.monto)} para gasolina a las ${horaT(u.dada)}.</p>` : ""}<button class="btn sm" type="button" data-a="gasolina">⛽ Necesito gasolina</button>`;
   }
   function mandar() {
@@ -258,7 +259,7 @@
     if (d.ir) { tab = d.ir; pintar(); scrollTo(0, 0); }
     else if (d.iniciar) { hacer([{ ruta: "/parada/iniciar", cuerpo: { id: d.iniciar } }]).then(pintar); } // el enlace abre Google Maps por su cuenta
     else if (d.avisado) { avisados = { ...Object.fromEntries(Object.entries(avisados).filter(([, t]) => Date.now() - t < 2 * 864e5)), [d.avisado]: Date.now() }; p("avisados", JSON.stringify(avisados)); setTimeout(pintar, 400); } // el enlace abre WhatsApp
-    else if (d.gas) { pant = null; await hacer([{ ruta: "/gasolina", cuerpo: { cuando: d.gas } }]); avisar("Listo, ya avisaste."); pintar(); }
+    else if (d.gas) { setTimeout(() => { pant = null; pintar(); }, 300); await hacer([{ ruta: "/gasolina", cuerpo: { cuando: d.gas } }]); avisar("Listo, quedó pedida."); }
     else if (d.a === "avisos") { b.disabled = true; await avisos(true); pintar(); }
     else if (d.a === "gasolina") { pant = { tipo: "gasolina" }; pintar(); scrollTo(0, 0); }
     else if (d.a === "problema") { pant = { tipo: "problema", o: buscar(d.id) }; pintar(); scrollTo(0, 0); }

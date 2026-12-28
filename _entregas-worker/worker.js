@@ -16,7 +16,7 @@ const NOMBRE = { gaby: "Gaby Flowers", abba: "ABBA Roses" };
 const AJUSTES = {
   nombre: "", base: "", gabyRecogida: "", tarifa: 1, modo: "ida", inicio: 480, fin: 1020,
   temprano: 60, servicio: 8, colchon: 10, trafico: 1.25, maxParadas: 6, cerca: 5, mover: 180,
-  grupos: { gaby: "", abba: "", general: "" }, contactos: { gaby: [], abba: [] }, gasolina: 25,
+  grupos: { gaby: "", abba: "", general: "" }, contactos: { gaby: [], abba: [] }, gasolina: 25, gasTel: "", zelle: "",
   instrucciones: [
     "Revisa que el número de orden del ramo sea el mismo que sale aquí.",
     "Al llegar, llama o escríbele a la persona que recibe.",
@@ -129,8 +129,7 @@ export class Entregas extends DurableObject {
   async fetch(req) {
     try {
       const u = new URL(req.url), ruta = req.method + " " + u.pathname.replace(/\/+$/, "");
-      // la primera vez, los ajustes privados (taller, contraseña, teléfonos) salen del secreto INICIAL y no del repo
-      if (this.env.INICIAL && !this.leer("ajustes")) await this.guardarAjustes(JSON.parse(this.env.INICIAL));
+      await this.inicial();
       if (ruta === "POST /entrar") return Response.json(await this.entrar(req));
       const yo = await this.identidad(req);
       const cuerpo = async () => { try { return (await req.json()) || {}; } catch (e) { throw new Fallo(400, "invalid", "Datos no válidos."); } };
@@ -149,6 +148,12 @@ export class Entregas extends DurableObject {
     }
   }
 
+  // Los ajustes privados (taller, contraseña, teléfonos) salen del secreto INICIAL y no del repo. Se aplican una vez por cada versión del secreto.
+  async inicial() {
+    const s = this.env.INICIAL; if (!s || this.inicialVisto === s) return; this.inicialVisto = s;
+    const h = b64u(await crypto.subtle.digest("SHA-256", enc.encode(s))); if (this.leer("inicial") === h) return;
+    try { await this.guardarAjustes(JSON.parse(s)); this.poner("inicial", h); } catch (e) { console.error("INICIAL:", e.message); }
+  }
   async entrar(req) {
     const ip = req.headers.get("cf-connecting-ip") || "?", ya = (this.intentos.get(ip) || []).filter((t) => Date.now() - t < 9e5);
     if (ya.length >= 10) throw new Fallo(429, "rate_limited", "Muchos intentos. Espera 15 minutos.");
@@ -313,7 +318,7 @@ export class Entregas extends DurableObject {
     return { hoy: d, ahora: minuto(), nombre: a.nombre, horario: [a.inicio, a.fin], turno, previo, activa: act ? { ...act, paradas: act.ids.map((id) => ({ ...this.detalle(id), ...(act.plan || {})[id] })) } : null,
       plan: this.conDetalle(await this.plan(d)), manana: this.conDetalle(await this.plan(m)),
       hechas: this.ordenes(d, d).filter((o) => ["entregada", "fallida"].includes(o.estado) && !o.manual).sort((x, y) => (x.fin || 0) - (y.fin || 0)).map((o) => this.detalle(o.id)),
-      taller: a.base, recogida: a.gabyRecogida, grupos: a.grupos, instrucciones: a.instrucciones, contactos: a.contactos, gasolina: { monto: a.gasolina, ultima: this.gasolina().find((x) => !x.dada || x.dada > Date.now() - 12 * 36e5) || null }, google: !!a.googleKey };
+      taller: a.base, recogida: a.gabyRecogida, grupos: a.grupos, instrucciones: a.instrucciones, contactos: a.contactos, gasolina: { monto: a.gasolina, tel: a.gasTel, zelle: a.zelle, ultima: this.gasolina().find((x) => !x.dada || x.dada > Date.now() - 12 * 36e5) || null }, google: !!a.googleKey };
   }
   async imagen(req) {
     const b = await req.arrayBuffer(), u = new Uint8Array(b);
@@ -587,7 +592,7 @@ export class Entregas extends DurableObject {
     const a = this.leer("ajustes", {}), n = (k, min, max) => { if (b[k] !== undefined) { const v = Number(b[k]); if (!(v >= min && v <= max)) throw new Fallo(400, "invalid", "Revisa el valor de " + k + "."); a[k] = v; } };
     n("tarifa", 0, 100); n("temprano", 0, 240); n("servicio", 0, 60); n("colchon", 0, 120); n("trafico", 1, 3); n("maxParadas", 1, 15); n("cerca", 0.5, 30); n("mover", 15, 480); n("gasolina", 1, 500); n("inicio", 0, 1439); n("fin", 1, 1440);
     if ((a.fin ?? AJUSTES.fin) <= (a.inicio ?? AJUSTES.inicio)) throw new Fallo(400, "invalid", "El turno termina antes de empezar.");
-    for (const k of ["nombre", "base", "gabyRecogida"]) if (b[k] !== undefined) a[k] = txt(b[k]);
+    for (const k of ["nombre", "base", "gabyRecogida", "gasTel", "zelle"]) if (b[k] !== undefined) a[k] = txt(b[k]);
     if (b.modo !== undefined) a.modo = b.modo === "ida_vuelta" ? "ida_vuelta" : "ida";
     if (Array.isArray(b.instrucciones)) a.instrucciones = b.instrucciones.map((x) => txt(x, 240)).filter(Boolean).slice(0, 15);
     if (b.grupos) { a.grupos = {}; for (const k of ["gaby", "abba", "general"]) { const v = txt(b.grupos[k]); if (v && !/^https:\/\/chat\.whatsapp\.com\/[\w-]+(\?[\w=&-]*)?$/.test(v)) throw new Fallo(400, "invalid", "El enlace del grupo debe empezar por https://chat.whatsapp.com/"); a.grupos[k] = v; } }
