@@ -70,7 +70,7 @@
           } catch (e) { st.style.color = "var(--bad)"; st.textContent = "✗ " + (e.message || "No se pudo registrar."); }
         }
         ok.remove(); no.disabled = false; no.textContent = bien ? "Ir al panel" : "Cerrar";
-        if (bien) limpiar();
+        if (bien) { limpiar(); if (window.LionEntregas) LionEntregas.sync(); } // el repartidor la ve de una vez
       };
     },
   };

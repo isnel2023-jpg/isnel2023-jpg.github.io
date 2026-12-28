@@ -710,7 +710,7 @@ function orderForm(p,lead){
     <div class="fld full"><label for="${p}Txt">O pega el texto de la orden</label><textarea id="${p}Txt" placeholder="Cliente: Ana Ruiz · 100 rosas rojas + globo $15 · delivery $18 · Total $213 · Abonó $100 · Entrega 10 de noviembre">${v("orderText")}</textarea>${S.sample?`<div style="margin-top:6px"><button class="btn sm" type="button" id="${p}Ai">Leer texto con IA</button></div>`:""}</div>
     <div class="fld"><label for="${p}No">Número de orden</label><input id="${p}No" required value="${v("orderNo")}" placeholder="Ej: 1045"></div>
     <div class="fld"><label for="${p}Client">Cliente</label><input id="${p}Client" required value="${v("client",lead&&lead.name)}"></div>
-    <div class="fld"><label for="${p}Phone">Teléfono</label><input id="${p}Phone" inputmode="tel" value="${v("phone",lead&&lead.phone)}"></div>
+    <div class="fld"><label for="${p}Phone">Celular del cliente (WhatsApp)</label><input id="${p}Phone" inputmode="tel" value="${v("phone",lead&&lead.phone)}"></div>
     <div class="fld"><label for="${p}Brand">Marca</label><select id="${p}Brand">${BRANDS_SELL.map(b=>`<option ${(dr.brand||(lead&&lead.brand))===b?"selected":""}>${b}</option>`).join("")}</select></div>
     <div class="fld"><label for="${p}Del">Fecha de entrega</label><input id="${p}Del" type="date" required value="${v("deliveryDay",today())}"></div>
     <div class="fld full"><label for="${p}Prod">Producto</label><input id="${p}Prod" value="${v("product")}" placeholder="Ramo de 100 rosas rojas"></div>
@@ -720,12 +720,22 @@ function orderForm(p,lead){
     <div class="fld"><label for="${p}Ext">Extras (separados por coma)</label><input id="${p}Ext" value="${v("extrasTxt")}" placeholder="Globo, oso de peluche"></div>
     <div class="fld"><label for="${p}ExtAmt">Valor de los extras (USD)</label><input id="${p}ExtAmt" type="number" min="0" step="0.01" value="${v("extrasAmt","0")}"></div>
     <div class="fld"><label for="${p}DelAmt">Delivery (USD)</label><input id="${p}DelAmt" type="number" min="0" step="0.01" value="${v("deliveryAmt","0")}"></div>
+    <div class="fld full"><label for="${p}Dir">Dirección del delivery (vacío si lo recogen)</label><input id="${p}Dir" value="${v("dir")}" placeholder="8420 NW 36th St Apt 210, Doral, FL 33166"></div>
+    <div class="fld"><label for="${p}Rec">Quién recibe y su teléfono</label><input id="${p}Rec" value="${v("rec")}" placeholder="Ana Ruiz · 305 555 1234"></div>
+    <div class="fld"><label for="${p}Hora">Hora de entrega</label><input id="${p}Hora" value="${v("hora")}" placeholder="2:00 pm"></div>
+    ${BRANDS_SELL.includes("Gaby Flowers")?`<div class="fld"><label for="${p}Mi">Millas del delivery, solo ida (se le cobran a Gaby Flowers)</label><input id="${p}Mi" type="number" min="0" step="0.1" value="${v("millas")}" placeholder="8"></div>`:""}
+    <div class="full" data-ecal></div>
     <div class="sep lbl">Pago</div>
     <div class="fld"><label for="${p}Total">Total de la orden (USD)</label><input id="${p}Total" type="number" min="0" step="0.01" required value="${v("total")}"></div>
     <div class="fld"><label for="${p}Paid">Ya pagó (USD)</label><input id="${p}Paid" type="number" min="0" step="0.01" value="${v("paid","0")}"></div>
     <div class="fld full"><label for="${p}Notes">Detalles para producción (opcional)</label><input id="${p}Notes" value="${v("notes")}" placeholder="Tarjeta: Feliz aniversario mi amor · entrega 2–4 p. m."></div>
     <div class="full lock">Revisa bien antes de subir: una orden subida ya no se puede editar ni borrar.</div>
     <div><button class="btn pri" type="submit" id="${p}Save">Subir orden</button></div></form>`;
+}
+// La dirección y la hora van en los detalles con el mismo formato de “Crear orden”: de ahí las lee el portal del repartidor
+function conEntrega(notas,dir,rec,hora,millas){
+  const l=(x)=>String(x||"").replace(/\s+/g," ").trim();
+  return [l(dir)&&!/Domicilio:/i.test(notas)?"Domicilio: "+[l(dir),l(rec)].filter(Boolean).join(" · "):"",l(hora)&&!/(^|·)\s*Hora:/i.test(notas)?"Hora: "+l(hora):"",nz(millas)>0?"Millas del delivery: "+nz(millas):"",notas].filter(Boolean).join(" · ");
 }
 let pdfLoading=null;
 function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement("script");s.src=src;s.onload=res;s.onerror=rej;document.head.appendChild(s)})}
@@ -756,7 +766,8 @@ function bindOrderForm(form,p){
   const $=(id)=>form.querySelector("#"+p+id);
   const cur=()=>S.draft&&S.draft.p===p?S.draft:null;
   let file=cur()?cur().file:null, pdfImg=cur()?cur().pdfImg:null, pdfText=cur()?cur().pdfText:"";
-  const keep=()=>{S.draft={p,file,pdfImg,pdfText,preview:cur()?cur().preview:null,fileName:file&&file.name,orderText:$("Txt").value,orderNo:$("No").value,client:$("Client").value,phone:$("Phone").value,brand:$("Brand").value,product:$("Prod").value,natQty:$("Nat").value,dyeQty:$("Dye").value,extrasTxt:$("Ext").value,extrasAmt:$("ExtAmt").value,deliveryAmt:$("DelAmt").value,total:$("Total").value,paid:$("Paid").value,deliveryDay:$("Del").value,notes:$("Notes").value,leadId:form.dataset.lead}};
+  const keep=()=>{S.draft={p,file,pdfImg,pdfText,preview:cur()?cur().preview:null,fileName:file&&file.name,orderText:$("Txt").value,orderNo:$("No").value,client:$("Client").value,phone:$("Phone").value,brand:$("Brand").value,product:$("Prod").value,natQty:$("Nat").value,dyeQty:$("Dye").value,extrasTxt:$("Ext").value,extrasAmt:$("ExtAmt").value,deliveryAmt:$("DelAmt").value,total:$("Total").value,paid:$("Paid").value,deliveryDay:$("Del").value,notes:$("Notes").value,dir:$("Dir").value,rec:$("Rec").value,hora:$("Hora").value,millas:$("Mi")?$("Mi").value:"",leadId:form.dataset.lead}};
+  const pideMillas=()=>$("Mi")&&$("Brand").value==="Gaby Flowers"&&!!$("Dir").value.trim(); // Gaby le paga a ABBA por milla
   form.addEventListener("input",keep);
   const setPreview=(src)=>{keep();S.draft.preview=src;const d=$("Drop");const old=d.querySelector("img,span,b");const im=document.createElement("img");im.src=src;im.alt="Vista previa de la orden";if(old)old.replaceWith(im);else d.prepend(im)};
   const msg=$("AiMsg");
@@ -766,7 +777,7 @@ function bindOrderForm(form,p){
     try{
       const lim=img?await S.sample.limits().catch(()=>null):null;
       const prompt=`Extrae los datos de esta orden de una floristería en Miami (Gaby Flowers o ABBA Roses). Hoy es ${today()} (AAAA-MM-DD). Responde SOLO un objeto JSON con estas claves:
-{"numero_orden": string|null (número o código de la orden, ej. "1045"), "cliente": string|null, "telefono": string|null, "marca": "Gaby Flowers"|"ABBA Roses"|null, "producto": string|null (resumen corto, ej. "Ramo 100 rosas rojas"), "rosas_naturales": number (cantidad total de rosas naturales; 0 si no hay), "rosas_tinturadas": number (cantidad de rosas tinturadas, ej. azules o pintadas; 0 si no hay), "extras": [{"nombre": string, "precio": number|null}] (globos, osos, chocolates, toppers, cintas, letras, pétalos, mariposas, etc.; [] si no hay), "delivery": number|null (USD del envío), "total": number|null (USD total de la orden), "abonado": number|null (USD ya pagado; 0 si no dice), "fecha_entrega": "AAAA-MM-DD"|null (convierte "10 de noviembre", "mañana", etc. con la fecha de hoy), "detalles": string|null (mensaje de tarjeta, hora o dirección de entrega)}
+{"numero_orden": string|null (número o código de la orden, ej. "1045"), "cliente": string|null, "telefono": string|null, "marca": "Gaby Flowers"|"ABBA Roses"|null, "producto": string|null (resumen corto, ej. "Ramo 100 rosas rojas"), "rosas_naturales": number (cantidad total de rosas naturales; 0 si no hay), "rosas_tinturadas": number (cantidad de rosas tinturadas, ej. azules o pintadas; 0 si no hay), "extras": [{"nombre": string, "precio": number|null}] (globos, osos, chocolates, toppers, cintas, letras, pétalos, mariposas, etc.; [] si no hay), "delivery": number|null (USD del envío), "total": number|null (USD total de la orden), "abonado": number|null (USD ya pagado; 0 si no dice), "fecha_entrega": "AAAA-MM-DD"|null (convierte "10 de noviembre", "mañana", etc. con la fecha de hoy), "direccion": string|null (dirección completa del delivery con apto, ciudad, estado y ZIP; null si lo recogen), "recibe": string|null (nombre y teléfono de quien recibe, separados por " · "), "hora": string|null (hora de entrega, ej. "2:00 pm" o "2 a 4 pm"), "detalles": string|null (mensaje de tarjeta y otras indicaciones)}
 No inventes datos que no aparezcan.${txt?"\n\nTexto de la orden:\n"+txt.slice(0,8000):""}`;
       const opts={modelTier:"default",cache:false};
       if(img&&lim&&lim.images)opts.images=[img];
@@ -787,6 +798,9 @@ No inventes datos que no aparezcan.${txt?"\n\nTexto de la orden:\n"+txt.slice(0,
       if(r.total!=null)$("Total").value=nz(r.total);
       if(r.abonado!=null)$("Paid").value=nz(r.abonado);
       if(r.fecha_entrega&&/^\d{4}-\d{2}-\d{2}$/.test(r.fecha_entrega))$("Del").value=r.fecha_entrega;
+      if(r.direccion)$("Dir").value=r.direccion;
+      if(r.recibe)$("Rec").value=r.recibe;
+      if(r.hora)$("Hora").value=r.hora;
       if(r.detalles)$("Notes").value=r.detalles;
       keep();msg.textContent="Listo. Revisa que todo esté bien y sube la orden.";
     }catch(e){msg.textContent=e.code==="not_granted"?"La IA no está activada. Llena los campos a mano.":e.code==="rate_limited"?"Muchas solicitudes seguidas; intenta en un rato o llena a mano.":"No pude leer la orden. Llena los campos a mano."}
@@ -811,6 +825,8 @@ No inventes datos que no aparezcan.${txt?"\n\nTexto de la orden:\n"+txt.slice(0,
     if(!orderNo){toast("Pon el número de orden");$("No").focus();return}
     if(Object.values(S.sales).some(o=>String(o.orderNo||"").toLowerCase()===orderNo.toLowerCase())){toast("Ya hay una orden con el número "+orderNo);$("No").focus();return}
     if(total<=0){toast("Pon el total de la orden");$("Total").focus();return}
+    if($("Dir").value.trim()&&digits($("Phone").value).length<10){toast("Pon el celular del cliente: por ahí se le avisa que va su delivery");$("Phone").focus();return}
+    if(pideMillas()&&nz($("Mi").value)<=0){toast("Pon las millas del delivery (solo ida)");$("Mi").focus();return}
     paid=Math.min(paid,total);
     const btn=$("Save");btn.disabled=true;btn.textContent="Subiendo…";
     let fileId=null,fileType=null;
@@ -825,7 +841,7 @@ No inventes datos que no aparezcan.${txt?"\n\nTexto de la orden:\n"+txt.slice(0,
     const extras=$("Ext").value.split(",").map(x=>x.trim()).filter(Boolean).map(name=>({name}));
     const s={id:uid(),sellerName:SHORT,leadId,orderNo,client:$("Client").value.trim(),phone,brand:$("Brand").value,product:$("Prod").value.trim(),
       natQty:Math.max(0,Math.round(nz($("Nat").value))),dyeQty:Math.max(0,Math.round(nz($("Dye").value))),extras,extrasAmt:nz($("ExtAmt").value),deliveryAmt:nz($("DelAmt").value),
-      notes:$("Notes").value.trim(),orderText:($("Txt").value.trim()||pdfText||"").slice(0,4000),total,paid,status:full?"pagada":"pendiente",saleDay:k,paidDay:full?k:null,deliveryDay:$("Del").value||k,delivered:false,fileId,fileType,created:Date.now(),payments:paid?[{t:Date.now(),amount:paid}]:[],log:[{t:Date.now(),text:`Orden subida · ${money(total)} · pagado ${money(paid)}`}]};
+      notes:conEntrega($("Notes").value.trim(),$("Dir").value,$("Rec").value,$("Hora").value,pideMillas()?$("Mi").value:0),orderText:($("Txt").value.trim()||pdfText||"").slice(0,4000),total,paid,status:full?"pagada":"pendiente",saleDay:k,paidDay:full?k:null,deliveryDay:$("Del").value||k,delivered:false,fileId,fileType,created:Date.now(),payments:paid?[{t:Date.now(),amount:paid}]:[],log:[{t:Date.now(),text:`Orden subida · ${money(total)} · pagado ${money(paid)}`}]};
     S.sales[s.id]=s;S.draft=null;
     if(leadId&&S.leads[leadId]){const l=S.leads[leadId];const n={...l,stage:full?"vendido":"pendiente_pago",nextFU:nextFuDay(k),amount:total,history:[...(l.history||[]),{t:Date.now(),day:k,kind:"note",text:`Orden ${money(total)} · entrega ${fmtDay(s.deliveryDay)}${full?" · pagada completa":` · abonó ${money(paid)}`}`}]};if((n.fuStep||0)===0)n.fuStep=1;S.leads[n.id]=n;await save("leads",n)}
     if(S.openLead)closeLead();
@@ -1427,7 +1443,7 @@ function coMissing(d){
   if(/\brosas?\b/.test(todo)&&nz(d.nat)+nz(d.dye)<=0)m.push("Cuántas rosas son naturales y cuántas tinturadas");
   if(!d.fecha)m.push(d.entrega==="domicilio"?"Fecha de entrega":"Fecha en que recoge");
   if(!String(d.hora||"").trim())m.push(d.entrega==="domicilio"?"Hora de entrega":"Hora en que recoge");
-  if(d.entrega==="domicilio"){if(!String(d.direccion||"").trim())m.push("Dirección de entrega");if(!String(d.recibe_nombre||"").trim())m.push("Nombre de quien recibe")}
+  if(d.entrega==="domicilio"){if(!String(d.direccion||"").trim())m.push("Dirección de entrega");if(!String(d.recibe_nombre||"").trim())m.push("Nombre de quien recibe");if((d.brand||BRANDS_SELL[0])==="Gaby Flowers"&&nz(d.millas)<=0)m.push("Millas del delivery, solo ida")}
   if(!d.pagoDicho)m.push("Cuánto pagó ya el cliente (puede ser $0)");
   if(tot-nz(d.abonado)>0&&!String(d.metodo||"").trim())m.push("Cómo va a pagar lo que falta (cash, Zelle, tarjeta…)");
   if(d.tarjetaLleva&&!String(d.tarjeta||"").trim())m.push("El texto de la tarjeta");
@@ -1482,7 +1498,7 @@ function vCrear(){
       ${f("entrega","Entrega","sel",{opts:[["recoge","Recoge en tienda"],["domicilio","Entrega a domicilio"]]})}
       ${f("recibe_nombre",d.entrega==="domicilio"?"Quién recibe":"Nombre de quien recoge")}
       ${d.entrega==="domicilio"?f("recibe_telefono","Teléfono de quien recibe","tel")+f("direccion","Dirección","text",{full:true}):""}
-      ${f("fecha","Fecha","date")}${f("hora","Hora","text",{ph:"2:00 pm"})}
+      ${f("fecha","Fecha","date")}${f("hora","Hora","text",{ph:"2:00 pm"})}${d.entrega==="domicilio"?((d.brand||BRANDS_SELL[0])==="Gaby Flowers"?f("millas","Millas del delivery, solo ida (se le cobran a Gaby Flowers)","number",{ph:"8"}):"")+'<div class="full" data-ecal></div>':""}
 `}
       ${d.tipo==="evento"?f("lineasTxt","Desglose (puede ser una sola línea con el paquete; lo incluido sin precio va con 0)","area",{full:true,rows:4,ph:"Decoración completa del evento | 2100"}):f("lineasTxt","Desglose (una línea por cada cosa: descripción | precio)","area",{full:true,rows:5,ph:"100 rosas rojas naturales ($1.50 c/u) | 150\nCinta personalizada | 15\nMariposas (obsequio) | 0\nDelivery | 20"})}
       <div class="fld"><label>Total</label><b class="num" id="coTot" style="font-size:1.2rem">${money(total)}</b></div>
@@ -1679,7 +1695,7 @@ function bindCrear(){
   if(form)form.querySelectorAll("[data-k]").forEach(el=>{
     el.oninput=el.onchange=(ev)=>{st.d[el.dataset.k]=el.value;if(el.dataset.k==="abonado")st.d.pagoDicho=true;if(el.dataset.k==="tarjeta")st.d.tarjetaLleva=!!el.value.trim();if(el.dataset.k==="cinta")st.d.cintaLleva=!!el.value.trim();
       if(st.pdf){st.pdf=null;st.preview=null;view.querySelectorAll('[data-act="coDl"],[data-act="coSubir"]').forEach(x=>x.remove());const im=view.querySelector('img[alt="Vista previa del PDF de la orden"]');if(im)im.parentNode.remove()}
-      if((el.dataset.k==="entrega"||el.dataset.k==="tipo")&&ev.type==="change"){render();return}
+      if((el.dataset.k==="entrega"||el.dataset.k==="tipo"||el.dataset.k==="brand")&&ev.type==="change"){render();return}
       const tt=coTotal(st.d),a=document.getElementById("coTot"),c=document.getElementById("coCob");if(a)a.textContent=money(tt);if(c)c.textContent=money(Math.max(0,tt-nz(st.d.abonado)))};
   });
   const on=(a,fn)=>{const b=view.querySelector(`[data-act="${a}"]`);if(b)b.onclick=fn};
@@ -1713,9 +1729,9 @@ function bindCrear(){
   on("coDl",()=>{const u=URL.createObjectURL(new Blob([st.pdf],{type:"application/pdf"}));const a=document.createElement("a");a.href=u;a.download=`orden-${st.d.no}.pdf`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000)});
   on("coSubir",()=>{
     const d=st.d,file=new File([st.pdf],`orden-${d.no}.pdf`,{type:"application/pdf"});
-    const notes=d.tipo==="evento"?["EVENTO: "+(d.evTipo||""),d.fecha?"Fecha: "+coFecha(d.fecha):"",d.hora?"Hora: "+d.hora:"",d.horaMontaje?"Montaje: "+d.horaMontaje:"",d.direccion?"Lugar: "+d.direccion:"",d.invitados?"Invitados: "+d.invitados:"",d.contacto?"Contacto: "+d.contacto:"","Incluye: "+coLines(d.detallesTxt).join(", "),String(d.tarjeta||"").trim()?"Notas: "+d.tarjeta:"",d.metodo?"Falta pagar por: "+d.metodo:""].filter(Boolean).join(" · "):[String(d.tarjeta||"").trim()?"Tarjeta: "+String(d.tarjeta).replace(/\s*\n\s*/g," / "):"",String(d.cinta||"").trim()?"Cinta: "+String(d.cinta).replace(/\s*\n\s*/g," / "):"",d.entrega==="domicilio"?"Domicilio: "+[d.direccion,d.recibe_nombre].filter(Boolean).join(" · "):"Recoge en tienda",d.hora?"Hora: "+d.hora:"",d.canal?"Canal: "+d.canal:"",d.metodoAbono&&nz(d.abonado)>0?"Abonó "+money2(d.abonado)+" por "+d.metodoAbono:"",d.metodo?"Falta pagar por: "+d.metodo:""].filter(Boolean).join(" · ");
+    const notes=d.tipo==="evento"?["EVENTO: "+(d.evTipo||""),d.fecha?"Fecha: "+coFecha(d.fecha):"",d.hora?"Hora: "+d.hora:"",d.horaMontaje?"Montaje: "+d.horaMontaje:"",d.direccion?"Lugar: "+d.direccion:"",d.invitados?"Invitados: "+d.invitados:"",d.contacto?"Contacto: "+d.contacto:"","Incluye: "+coLines(d.detallesTxt).join(", "),String(d.tarjeta||"").trim()?"Notas: "+d.tarjeta:"",d.metodo?"Falta pagar por: "+d.metodo:""].filter(Boolean).join(" · "):[d.entrega==="domicilio"?"":"Recoge en tienda",String(d.tarjeta||"").trim()?"Tarjeta: "+String(d.tarjeta).replace(/\s*\n\s*/g," / "):"",String(d.cinta||"").trim()?"Cinta: "+String(d.cinta).replace(/\s*\n\s*/g," / "):"",d.canal?"Canal: "+d.canal:"",d.metodoAbono&&nz(d.abonado)>0?"Abonó "+money2(d.abonado)+" por "+d.metodoAbono:"",d.metodo?"Falta pagar por: "+d.metodo:""].filter(Boolean).join(" · ");
     S.draft={p:"of",file,pdfImg:null,pdfText:st.pdfText,preview:st.preview,fileName:file.name,orderText:st.txt.slice(0,4000),orderNo:String(d.no).replace(/^#/,""),client:d.cliente||d.recibe_nombre||"",phone:d.telefono||"",brand:d.brand||BRANDS_SELL[0],product:d.tipo==="evento"?("Evento: "+(d.evTipo||"")+(d.titulo?" — "+d.titulo:"")):d.titulo,
-      natQty:String(d.nat||0),dyeQty:String(d.dye||0),extrasTxt:d.extrasTxt||"",extrasAmt:String(d.extrasAmt||0),deliveryAmt:String(d.deliveryAmt||0),total:String(coTotal(d)),paid:String(Math.min(nz(d.abonado),coTotal(d))),deliveryDay:d.fecha||today(),notes:notes.slice(0,400),leadId:""};
+      natQty:String(d.nat||0),dyeQty:String(d.dye||0),extrasTxt:d.extrasTxt||"",extrasAmt:String(d.extrasAmt||0),deliveryAmt:String(d.deliveryAmt||0),total:String(coTotal(d)),paid:String(Math.min(nz(d.abonado),coTotal(d))),deliveryDay:d.fecha||today(),notes:notes.slice(0,400),dir:d.tipo!=="evento"&&d.entrega==="domicilio"?d.direccion||"":"",rec:d.tipo!=="evento"&&d.entrega==="domicilio"?[d.recibe_nombre,d.recibe_telefono].filter(Boolean).join(" · "):"",hora:d.tipo!=="evento"?d.hora||"":"",millas:d.tipo!=="evento"&&d.entrega==="domicilio"?String(d.millas||""):"",leadId:""};
     S.co=null;S.tab="ordenes";render();
     setTimeout(()=>{const f=document.getElementById("ofForm");if(f)f.scrollIntoView({behavior:"smooth",block:"start"})},80);
     toast("Revisa los datos y toca “Subir orden”");
@@ -1905,7 +1921,7 @@ function abMissing(d) {
   if (!String(d.papel || "").trim()) m.push("Color del papel");
   if (!d.fecha) m.push(d.entrega === "delivery" ? "Fecha de entrega" : "Fecha en que recoge");
   if (!abT(d.hora)) m.push(d.entrega === "delivery" ? "Hora de entrega" : "Hora en que recoge");
-  if (d.entrega === "delivery") { if (!String(d.direccion || "").trim()) m.push("Dirección de entrega"); if (!String(d.recibe || "").trim()) m.push("Quién recibe"); }
+  if (d.entrega === "delivery") { if (digits(d.telefono).length < 10) m.push("Celular del cliente (WhatsApp)"); if (!String(d.direccion || "").trim()) m.push("Dirección de entrega"); if (!String(d.recibe || "").trim()) m.push("Quién recibe"); }
   if (!T.L.length || T.total <= 0) m.push("Los precios del desglose");
   else if (coLines(d.lineasTxt).some((l) => !l.includes("|"))) m.push("Cada línea del desglose necesita su precio después de “|” (0 si es obsequio)");
   if (!d.pagoDicho) m.push("Cuánto pagó ya el cliente (puede ser $0)");
@@ -1991,7 +2007,7 @@ function vAbba() {
       ${f("extras", "Extras (o vacío)", "text", { ph: "Mariposas" })}${f("cinta", "Texto de la cinta (o vacío)", "text", { ph: "HAPPY BIRTHDAY" })}
       <div class="sep lbl">Entrega</div>
       ${f("entrega", "Tipo", "sel", { opts: [["pickup", "Pickup"], ["delivery", "Delivery"]] })}${f("fecha", "Fecha", "date")}${f("hora", "Hora", "text", { ph: "6:00 PM" })}
-      ${d.entrega === "delivery" ? f("recibe", "Quién recibe") + f("recibeTel", "Teléfono de quien recibe", "tel") + f("direccion", "Dirección", "text", { full: true }) : ""}
+      ${d.entrega === "delivery" ? f("recibe", "Quién recibe") + f("recibeTel", "Teléfono de quien recibe", "tel") + f("direccion", "Dirección", "text", { full: true }) + '<div class="full" data-ecal></div>' : ""}
       <div class="sep lbl">Carta</div>
       ${f("llevaCarta", "¿Lleva carta?", "sel", { opts: [["si", "Sí"], ["no", "No"]] })}
       ${d.llevaCarta === "si" ? f("saludo", "Saludo (opcional)", "text", { full: true }) + f("cuerpo", "Carta (línea en blanco = párrafo nuevo)", "area", { full: true, rows: 7 }) + f("firma", "Firma (opcional)", "text", { full: true }) + f("versiculo", "Texto del versículo", "area", { full: true, rows: 2 }) + f("cita", "Cita", "text", { ph: "1 Corintios 13:4" }) : ""}
@@ -2317,6 +2333,13 @@ function bind(){
   const hd=document.getElementById("hDay");if(hd)hd.onchange=()=>{S.histDay=hd.value||today();hd.blur();render()};
 }
 
+// Lo usa entregas.js cuando el repartidor entrega: queda igual que tocar “Marcar entregada”
+P.marcarEntregada=async(id,dia,txt)=>{
+  const s=S.sales[id];if(!s||s.delivered||s.status==="cancelada")return;
+  const n={...s,delivered:true,deliveredDay:dia,log:[...(s.log||[]),{t:Date.now(),text:txt}]};S.sales[n.id]=n;
+  if(!await save("sales",n,true)){S.sales[id]=s;return}
+  const a=document.activeElement;if(!(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName))&&!layer.innerHTML&&!S.draft&&(S.tab==="ordenes"||S.tab==="hoy"))render();
+};
 // ---------- boot ----------
 render();
 (async()=>{

@@ -46,6 +46,7 @@
     }
     show("portalApp");
     window.startPortal(cfg, Lion);
+    if (window.LionEntregas) LionEntregas.portal(cfg); // agenda de entregas (Gaby Flowers y ABBA Roses)
   }
 
   async function boot() {

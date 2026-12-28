@@ -1,0 +1,27 @@
+name = "lion-entregas"
+main = "worker.js"
+compatibility_date = "2025-10-01"
+workers_dev = true
+account_id = "64264e15914babe6b0c7036892312dc7"
+
+# El servidor de los portales (Gaby Flowers, ABBA Roses): de ahí se leen las órdenes,
+# siempre con la sesión de quien tiene el portal abierto. Aquí no se guarda ninguna contraseña del portal.
+[[services]]
+binding = "PORTAL"
+service = "lion-portal"
+
+[[durable_objects.bindings]]
+name = "BASE"
+class_name = "Entregas"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Entregas"]
+
+# Lee el número del tablero en la foto de las millas (plan gratis de Workers AI)
+[ai]
+binding = "AI"
+
+# Revisa cada 5 minutos si hay que avisarle algo al repartidor (salidas, deliveries nuevos)
+[triggers]
+crons = ["*/5 * * * *"]
