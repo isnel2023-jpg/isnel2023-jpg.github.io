@@ -108,6 +108,16 @@ const BRANDS = {
       { id: "Retiro de ganancia", color: "#B0797A", kind: "skip" },
       { id: "Transferencia", color: "#4A4E69", kind: "skip" },
       { id: "Aviso de Square", color: "#3E4C59", kind: "skip" },
+      { id: "Publicidad", color: "#FF5CDB" },
+    ],
+    // Gastos que no hace falta preguntar. Van después de las reglas que el dueño haya puesto.
+    obvious: [
+      { re: /\b(facebk|facebook|fb ?ads|meta ?(ads|platforms)|instagram|google ?\*? ?ads|adwords|tiktok ?ads|pipeboard)/i, tag: "Publicidad" },
+      { re: /\b(anthropic|claude|openai|chatgpt|higgsfield|manychat|canva|capcut|cloudflare|twilio|shopify|godaddy|namecheap|neo\.space|titan ?mail|google ?\*? ?(workspace|gsuite|one)|digitalocean|github)\b/i, tag: "Herramientas" },
+      { re: /\b(shell|chevron|exxon(mobil)?|mobil|sunoco|marathon|racetrac|circle k|valero|citgo|speedway|7-eleven|wawa|murphy ?usa|buc-?ee|sunpass|e-?zpass|uber(?! ?\*? ?eats)|lyft|roadie|parkmobile|paybyphone)\b/i, tag: "Delivery y gasolina" },
+      { re: /\b(uber ?\*? ?eats|ubereats|doordash|dd ?\*? ?doordash|grubhub|mcdonald'?s|starbucks|dunkin|burger king|wendy'?s|chick-fil-a|chipotle|taco bell|subway|pollo tropical|domino'?s|little caesars)\b/i, tag: "Comida" },
+      { re: /\b(florist suppl|floral suppl|flower wholesale|dollar ?tree|michaels|hobby lobby)/i, tag: "Materiales y extras" },
+      { re: /\b(monthly service fee|service charge|overdraft fee|wire fee|atm fee|foreign transaction fee)\b/i, tag: "Impuestos y banco" },
     ],
     // El depósito que Square manda al banco ya viene con la comisión descontada.
     rules: [
@@ -242,6 +252,8 @@ async function settings(env) {
   if (!s.tags) s.tags = B.tags.slice();
   if (!s.rules) s.rules = B.rules.slice();
   if (!s.clients) s.clients = B.clients.slice();
+  // etiquetas que usan los gastos obvios; al final, porque los botones guardan la posición
+  for (const o of B.obvious || []) if (!s.tags.some((x) => x.id === o.tag)) s.tags.push(B.tags.find((x) => x.id === o.tag));
   if (!s.tagsV2 && B === BRANDS.lion) {
     for (const t of SPECIFIC_TAGS) if (!s.tags.some((x) => x.id.toLowerCase() === t.id.toLowerCase())) s.tags.push(t);
     for (const r of s.rules) if (r.match && SPECIFIC_RULES[r.match]) r.tag = SPECIFIC_RULES[r.match];
@@ -332,6 +344,12 @@ function autoTag(tx, s) {
       tx.auto = "regla";
       return tx;
     }
+  }
+  const sure = dir === "out" && !P2P.test(text) && (B.obvious || []).find((o) => o.re.test(text));
+  if (sure) {
+    tx.tag = sure.tag;
+    tx.auto = "regla";
+    return tx;
   }
   const primary = tx.pfc && Object.keys(B.pfc).find((k) => tx.pfc === k || tx.pfc.startsWith(k + "_"));
   if (primary) {
@@ -492,6 +510,8 @@ async function syncAllInner(env, opts = {}) {
   store.lastSync = new Date().toISOString();
   // lo que alguien etiquetó o llegó por correo mientras se sincronizaba no se pierde
   txs = await mergeLatest(env, txs, removedIds);
+  // lo que ya había entrado sin etiqueta y ahora es obvio, deja de estar pendiente
+  if (B.obvious) for (const t of txs) if (!t.manualTag && t.auto !== "regla" && t.amount < 0) { autoTag(t, s); if (t.auto === "regla") delete t.asked; }
   // se guarda antes de avisar, para que otra sincronización no los vea como nuevos
   await putJ(env, "tx", txs);
   await putJ(env, "plaid", store);
@@ -887,7 +907,7 @@ async function tgAnnounce(env, s, t, balance, txsForKb, orders) {
     }
     if (isSale(t)) {
       const m = await tg(s, "sendMessage", { _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML",
-        text: `💰 <b>Entró ${amt}</b> · pago de cliente${pend}\n${esc(who(t))}\n\n¿${B.cities.join(" o ")}?${saldo}`, reply_markup: cityKeyboard(s, t) });
+        text: `💰 <b>Venta: ${amt}</b>${pend}\n${esc(who(t))}\n\n¿${B.cities.join(" o ")}?${saldo}`, reply_markup: cityKeyboard(s, t) });
       await rememberAsk(env, m, t.id);
       t.asked = true;
       return;
