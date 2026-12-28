@@ -16,7 +16,7 @@ const EMPRESAS = ["gaby-flowers", "abba-roses"];
 const NOMBRE = { gaby: "Gaby Flowers", abba: "ABBA Roses" };
 const AJUSTES = {
   nombre: "", base: "", gabyRecogida: "", tarifa: 1, modo: "ida", inicio: 480, fin: 1020,
-  temprano: 60, servicio: 8, colchon: 10, trafico: 1.25, maxParadas: 6, cerca: 5, mover: 180,
+  temprano: 60, servicio: 8, colchon: 10, trafico: 1.25, maxParadas: 6, cerca: 5, juntar: 60, mover: 180,
   grupos: { gaby: "", abba: "", general: "" }, contactos: { gaby: [], abba: [] }, gasolina: 25, gasTel: "", zelle: "",
   instrucciones: [
     "Revisa que el número de orden del ramo sea el mismo que sale aquí.",
@@ -302,7 +302,7 @@ export class Entregas extends DurableObject {
   parada(o, a) {
     const e = this.ef(o), g = this.punto(e.direccion), h = leerHora(e.hora);
     if (!g || g.no) return null;
-    return { id: o.id, marca: o.src.marca, xy: g.p, sinHora: !h, abre: h ? (h[1] > h[0] ? h[0] : h[0] - a.temprano) : a.inicio, cierra: h ? h[1] : a.fin };
+    return { id: o.id, marca: o.src.marca, xy: g.p, sinHora: !h, abre: h ? (h[1] > h[0] ? h[0] : h[0] - a.temprano) : a.inicio, desde: h ? h[0] : a.inicio, cierra: h ? h[1] : a.fin };
   }
   cuentas(paradas, a, inicio) { // prepara la función de distancias para armarRutas
     this.trafico = a.trafico;
@@ -310,7 +310,7 @@ export class Entregas extends DurableObject {
     const pts = [base && !base.no ? base.p : null, gaby && !gaby.no ? gaby.p : null];
     paradas.forEach((x) => { x.p = pts.push(x.xy) - 1; });
     const memo = {};
-    return { pts, D: (i, k) => (memo[i + "_" + k] ||= this.tramo(pts[i], pts[k])), cfg: { servicio: a.servicio, colchon: a.colchon, maxParadas: a.maxParadas, inicio, pGaby: pts[1] ? 1 : 0 } };
+    return { pts, D: (i, k) => (memo[i + "_" + k] ||= this.tramo(pts[i], pts[k])), cfg: { servicio: a.servicio, colchon: a.colchon, maxParadas: a.maxParadas, juntar: a.juntar, cerca: a.cerca, inicio, pGaby: pts[1] ? 1 : 0 } };
   }
   async plan(dia) {
     const a = this.ajustes(), act = this.activa(), enViaje = act && act.dia === dia ? act.ids : [];
@@ -588,8 +588,8 @@ export class Entregas extends DurableObject {
     if (b.marca === "gaby" && !g.aprox && !z) { this.trafico = 1; r.millas = r1(this.tramo(this.punto(a.gabyRecogida || a.base)?.p || base, g.p).mi); }
     const rutas = (nueva) => { const xs = [...ps.map((p) => ({ ...p })), ...(nueva ? [nueva] : [])], { D, cfg } = this.cuentas(xs, a, ini), v = armarRutas(xs, D, cfg); return { mi: v.reduce((s, x) => s + x.millas, 0), tarde: v.reduce((s, x) => s + x.paradas.reduce((q, p) => q + p.tarde, 0), 0), v }; };
     const antes = rutas(null);
-    const probar = (h, abre = h - a.temprano) => {
-      const n = rutas({ id: "nueva", marca: b.marca === "gaby" ? "gaby" : "abba", xy: g.p, abre, cierra: h }), v = n.v.find((x) => x.paradas.some((p) => p.id === "nueva"));
+    const probar = (h, desde = h) => {
+      const n = rutas({ id: "nueva", marca: b.marca === "gaby" ? "gaby" : "abba", xy: g.p, abre: desde < h ? desde : h - a.temprano, desde, cierra: h }), v = n.v.find((x) => x.paradas.some((p) => p.id === "nueva"));
       return { hora: h, extra: Math.max(0, r1(n.mi - antes.mi)), tarde: Math.round(n.tarde - antes.tarde), con: v.paradas.filter((p) => p.id !== "nueva").map((p) => { const o = this.resumen(this.orden(p.id)); return { no: o.no, empresa: o.empresa, zona: o.zona, hora: o.hora }; }) };
     };
     for (let h = Math.ceil((ini + 30) / 60) * 60; h <= a.fin; h += 60) r.horas.push(probar(h));
@@ -597,7 +597,7 @@ export class Entregas extends DurableObject {
     const buenas = r.horas.filter((h) => h.tarde <= 2).sort((x, y) => x.extra - y.extra || lejos(x) - lejos(y));
     r.mejores = buenas.slice(0, 3); r.llenas = r.horas.filter((h) => h.tarde > 2).map((h) => h.hora);
     if (hh) {
-      r.elegida = probar(hh[1], hh[1] > hh[0] ? hh[0] : undefined);
+      r.elegida = probar(hh[1], hh[0]);
       // a su hora saldría sola, pero moviéndola un poco va junta con otra: se avisa, no se cambia
       if (!r.elegida.con.length) r.sugerida = buenas.find((h) => h.con.length && Math.abs(h.hora - hh[1]) <= a.mover && r.elegida.extra - h.extra >= 1) || null;
     }
@@ -622,7 +622,7 @@ export class Entregas extends DurableObject {
   }
   async guardarAjustes(b) {
     const a = this.leer("ajustes", {}), n = (k, min, max) => { if (b[k] !== undefined) { const v = Number(b[k]); if (!(v >= min && v <= max)) throw new Fallo(400, "invalid", "Revisa el valor de " + k + "."); a[k] = v; } };
-    n("tarifa", 0, 100); n("temprano", 0, 240); n("servicio", 0, 60); n("colchon", 0, 120); n("trafico", 1, 3); n("maxParadas", 1, 15); n("cerca", 0.5, 30); n("mover", 15, 480); n("gasolina", 1, 500); n("inicio", 0, 1439); n("fin", 1, 1440);
+    n("tarifa", 0, 100); n("temprano", 0, 240); n("servicio", 0, 60); n("colchon", 0, 120); n("trafico", 1, 3); n("maxParadas", 1, 15); n("cerca", 0.5, 30); n("juntar", 0, 480); n("mover", 15, 480); n("gasolina", 1, 500); n("inicio", 0, 1439); n("fin", 1, 1440);
     if ((a.fin ?? AJUSTES.fin) <= (a.inicio ?? AJUSTES.inicio)) throw new Fallo(400, "invalid", "El turno termina antes de empezar.");
     for (const k of ["nombre", "base", "gabyRecogida", "gasTel", "zelle"]) if (b[k] !== undefined) a[k] = txt(b[k]);
     if (b.modo !== undefined) a.modo = b.modo === "ida_vuelta" ? "ida_vuelta" : "ida";
