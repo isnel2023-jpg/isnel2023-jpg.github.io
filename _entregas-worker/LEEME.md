@@ -57,7 +57,8 @@ npx wrangler secret put INICIAL
 - **Cambios de una orden ya subida:** el vendedor de Gaby toca "Avisar a Isnel" en el calendario (`POST /agenda/cambio`).
   Una dirección nueva pide las millas exactas otra vez, la ve el repartidor y queda como aviso en el panel hasta marcar "Visto".
 - **Bot de Telegram (`telegram.js`):** se conecta en el panel, en Entregas > Bot de Telegram, con la clave de BotFather.
-  Hay un enlace para cada quien (Lion ve todo; Gaby y ABBA ven lo suyo y, de la otra empresa, solo zona y hora). Avisa
+  Hay un enlace para cada quien (Lion ve todo; Gaby y ABBA ven lo suyo y, de la otra empresa, solo zona y hora). En un
+  grupo donde ya está el bot, quien lo tiene enlazado en privado escribe /activar. Avisa
   deliveries nuevos, cancelados, entregados y con problema, con cuáles se unen, gasolina y turno, y manda el calendario
   antes y después del turno. También agrega deliveries escritos o en nota de voz: Workers AI los lee, y solo se guardan
   cuando la persona toca "Agregar". Si después la orden se crea en el portal, queda una sola.
