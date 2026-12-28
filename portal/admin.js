@@ -161,6 +161,7 @@
         <button class="btn sm" type="button" data-mpw="${esc(x.id)}">Cambiar contraseña</button><button class="btn sm ghost" type="button" data-mact="${esc(x.id)}">${x.active ? "Desactivar" : "Activar"}</button></div></div>`; };
     body.innerHTML = `
     <div id="aVentas">${(setTimeout(paintVentas, 0), '<section class="panel"><div class="empty">Cargando ventas…</div></section>')}</div>
+    <div id="aEntregas">${(setTimeout(() => { const el = document.getElementById("aEntregas"); if (el && window.LionEntregas) LionEntregas.admin(el); }, 0), "")}</div>
     <div id="aSms">${(setTimeout(paintSms, 0), "")}</div>
     <div id="aTeam">${(setTimeout(paintTeam, 0), "")}</div>
     <div id="aComp">${(setTimeout(paintComp, 0), "")}</div>
