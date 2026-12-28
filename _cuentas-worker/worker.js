@@ -1224,6 +1224,7 @@ ${em(tagObj.id)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</
       const pieces = [...text.matchAll(/\$?\s*(\d+(?:[.,]\d{1,2})?)\s+([^\d$]+)/g)].map((x) => ({ amount: Number(x[1].replace(",", ".")), words: x[2].trim().toLowerCase() }));
       if (pieces.length >= 2 && Math.abs(pieces.reduce((a, p) => a + p.amount, 0) - Math.abs(t.amount)) < 0.02) {
         const sorted = s.tags.slice().sort((a, b) => b.id.length - a.id.length);
+        const before = new Set(s.tags.map((x) => x.id));
         const sp = pieces.map((p) => {
           const GENERIC = /^(salario|salarios|bono|bonos|pago|cuota|cuotas|herramienta|herramientas)$/;
           const tagObj = sorted.find((x) => p.words.includes(x.id.toLowerCase()))
@@ -1236,6 +1237,7 @@ ${em(tagObj.id)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</
         await putJ(env, "settings", s);
         await say(`✂️ Dividido: <b>${esc(who(t))}</b> ${money(Math.abs(t.amount))}\n` + sp.map((p) => `${em(p.tag)} ${esc(p.tag)}: <b>${money(p.amount)}</b>`).join("\n"));
       await closeAsks(env, s, t, byWho);
+        if (t.amount < 0) for (const x of s.tags) if (!before.has(x.id) && !isGroupTag(x) && !x.group) { try { await askGroup(s, m.chat.id, s.tags.indexOf(x)); } catch (e) {} }
         return new Response("ok");
       }
       t.note = text;

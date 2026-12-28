@@ -341,13 +341,16 @@
     renderGroups();
   }
   // Cada etiqueta exacta con su grupo; se cambia con el selector
+  // reportes guardados: por grupo; los viejos solo tienen etiquetas
+  const repGroups = (r) => r.cur.byGroup || r.cur.byTag.map((t) => ({ group: t.tag, total: t.total, tags: [] }));
   function renderGroups() {
     const box = $("#groupList");
     if (!box || !D.settings.groups) return;
     const groups = D.settings.tags.filter((t) => isGroup(t.id) && t.kind !== "in" && t.kind !== "skip" && t.id !== "Aviso de Square").map((t) => t.id);
-    const specific = D.settings.tags.filter((t) => !isGroup(t.id) && t.kind !== "in" && t.kind !== "skip");
-    box.innerHTML = specific.length ? specific.sort((a, b) => (a.group ? 1 : 0) - (b.group ? 1 : 0) || a.id.localeCompare(b.id)).map((t) => `<li style="--c:${t.color}"><span>${esc(t.id)}</span>
-      <select data-grp="${esc(t.id)}"><option value="">${t.group ? "" : "— Elige grupo —"}</option>${groups.map((g) => `<option ${t.group === g ? "selected" : ""}>${esc(g)}</option>`).join("")}<option value="__new">➕ Grupo nuevo…</option></select></li>`).join("")
+    const used = new Set(D.settings.tags.map((t) => t.group).filter(Boolean));
+    const specific = D.settings.tags.filter((t) => t.kind !== "in" && t.kind !== "skip" && t.id !== "Aviso de Square" && !used.has(t.id));
+    box.innerHTML = specific.length ? specific.sort((a, b) => ((a.group ? 1 : isGroup(a.id) ? 2 : 0) - (b.group ? 1 : isGroup(b.id) ? 2 : 0)) || a.id.localeCompare(b.id)).map((t) => `<li style="--c:${t.color}"><span>${esc(t.id)}</span>
+      <select data-grp="${esc(t.id)}"><option value="">${isGroup(t.id) ? "Es un grupo" : t.group ? "" : "— Elige grupo —"}</option>${groups.filter((g) => g !== t.id).map((g) => `<option ${t.group === g ? "selected" : ""}>${esc(g)}</option>`).join("")}<option value="__new">➕ Grupo nuevo…</option></select></li>`).join("")
       : '<li class="muted">Todavía no hay etiquetas con nombre propio.</li>';
   }
   document.addEventListener("change", async (e) => {
@@ -414,8 +417,8 @@
         <h3>${esc(r.title)}</h3>
         <div class="rn"><div><span>Entró</span><b style="color:var(--in)">${money(r.cur.income, false)}</b></div><div><span>Salió</span><b style="color:var(--out)">${money(r.cur.expenses, false)}</b></div><div><span>Ganancia</span><b style="color:var(--gold)">${money(r.cur.net, false)}</b></div></div>
         <p>${esc(r.text)}</p>
-        <div class="rbar">${r.cur.byTag.map((t) => `<i style="width:${(t.total / tot) * 100}%;background:${color(t.tag)}" title="${esc(t.tag)}"></i>`).join("")}</div>
-        <div class="rtags">${r.cur.byTag.map((t) => `<span style="--c:${color(t.tag)}">${esc(t.tag)} ${money(t.total, false)}</span>`).join("")}</div>
+        <div class="rbar">${repGroups(r).map((t) => `<i style="width:${(t.total / tot) * 100}%;background:${color(t.group)}" title="${esc(t.group)}"></i>`).join("")}</div>
+        <div class="rtags">${repGroups(r).map((t) => `<span style="--c:${color(t.group)}" title="${esc((t.tags || []).map((x) => x.tag + " " + money(x.total, false)).join(" · "))}">${esc(t.group)} ${money(t.total, false)}</span>`).join("")}</div>
       </div>`;
     }).join("") : '<div class="empty">Todavía no hay reportes. El primero llega el domingo, o créalo con los botones de arriba.</div>';
   }
