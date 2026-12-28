@@ -21,7 +21,7 @@ export const telegram = {
   async llamar(metodo, cuerpo, token = this.bot()?.token) {
     const r = await fetch(`${API}/bot${token}/${metodo}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(cuerpo || {}), signal: AbortSignal.timeout(10000) });
     const j = await r.json().catch(() => ({}));
-    if (!j.ok) { const e = new Error(`telegram ${metodo}: ${j.description || r.status}`); e.codigo = r.status; throw e; }
+    if (!j.ok) { const e = new Error(`telegram ${metodo}: ${j.description || r.status}`); e.codigo = r.status; e.nuevo = j.parameters?.migrate_to_chat_id; throw e; }
     return j.result;
   },
   // Un botón lleva un dato (tope de Telegram: 64 bytes) o un enlace
@@ -30,8 +30,9 @@ export const telegram = {
     return b.length ? { reply_markup: { inline_keyboard: b.map((f) => f.map(([text, v]) => (link(v) ? { text, url: v } : { text, callback_data: v }))) } } : {};
   },
   async decir(chat, texto, botones) {
-    try { await this.llamar("sendMessage", { chat_id: chat, text: texto.slice(0, 4000), parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...this.teclas(botones) }); }
-    catch (e) { console.warn(e.message); if (e.codigo === 403) this.quitarChat(chat); } // bloqueó el bot
+    const mandar = (id) => this.llamar("sendMessage", { chat_id: id, text: texto.slice(0, 4000), parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...this.teclas(botones) });
+    try { await mandar(chat); }
+    catch (e) { console.warn(e.message); if (e.nuevo) { this.mudarChat(chat, e.nuevo); await mandar(e.nuevo).catch((x) => console.warn(x.message)); } else if (e.codigo === 403) this.quitarChat(chat); } // bloqueó el bot
   },
   // marca: a quién le toca ("gaby", "abba" o null = solo quien ve todo)
   async publicar(marca, texto, botones) { for (const c of this.bot()?.chats || []) if (c.rol === "todo" || c.rol === marca) await this.decir(c.id, texto, botones); },
@@ -48,6 +49,14 @@ export const telegram = {
   },
   alFondo(f) { if (this.bot()) this.ctx.waitUntil(Promise.resolve().then(f).catch((e) => console.warn("telegram:", e.message))); },
   quitarChat(id) { const t = this.bot(); if (t) { t.chats = t.chats.filter((c) => String(c.id) !== String(id)); this.poner("tg", t); } },
+
+  // Telegram le cambia el número a un grupo cuando lo convierte en supergrupo
+  mudarChat(de, a) { const t = this.bot(), c = t?.chats.find((x) => x.id === de); if (c) { t.chats = t.chats.filter((x) => x.id !== a || x === c); c.id = a; this.poner("tg", t); } },
+  enlazarTg(chat, rol) {
+    const t = this.bot(), nombre = t1(chat.title || [chat.first_name, chat.last_name].filter(Boolean).join(" "), 60);
+    t.chats = [...t.chats.filter((c) => c.id !== chat.id), { id: chat.id, nombre, rol }].slice(-30); this.poner("tg", t);
+    return this.decir(chat.id, `Listo. Aquí te aviso los deliveries ${rol === "todo" ? "de Gaby Flowers y ABBA Roses" : "de " + EMP[rol]}.\n\n${AYUDA}`);
+  },
 
   // ---------- configurar, desde el panel del administrador
   codigoTg() { return [...crypto.getRandomValues(new Uint8Array(12))].map((x) => x.toString(16).padStart(2, "0")).join(""); },
@@ -80,14 +89,17 @@ export const telegram = {
   },
   async mensajeTg(m) {
     const id = m.chat.id, texto = String(m.text || m.caption || "").slice(0, 3000), grupo = m.chat.type !== "private";
+    if (m.migrate_to_chat_id) return this.mudarChat(id, m.migrate_to_chat_id);
     const ini = texto.match(/^\/start(?:@\w+)?\s+(\w+)/), t = this.bot();
     if (ini) {
       const rol = Object.keys(t.codigos).find((k) => t.codigos[k] === ini[1]); if (!rol) return this.decir(id, "Ese enlace ya no sirve. Pide uno nuevo.");
-      const nombre = t1(m.chat.title || [m.chat.first_name, m.chat.last_name].filter(Boolean).join(" "), 60);
-      t.chats = [...t.chats.filter((c) => c.id !== id), { id, nombre, rol }].slice(-30); this.poner("tg", t);
-      return this.decir(id, `Listo. Aquí te aviso los deliveries ${rol === "todo" ? "de Gaby Flowers y ABBA Roses" : "de " + EMP[rol]}.\n\n${AYUDA}`);
+      return this.enlazarTg(m.chat, rol);
     }
     const c = t.chats.find((x) => x.id === id);
+    // En un grupo sin enlazar, quien ya usa el bot en privado lo activa con /activar. A los demás no les contesta.
+    const yo = grupo && t.chats.find((x) => x.id === m.from?.id);
+    if (yo && /^\/activar\b/.test(texto)) return this.enlazarTg(m.chat, yo.rol);
+    if (!c && yo && /^\//.test(texto)) return this.decir(id, "Para que avise los deliveries en este grupo, escribe /activar");
     if (!c) return grupo ? null : this.decir(id, "Este bot es privado. Pide el enlace para entrar.");
     const cmd = (texto.match(/^\/(\w+)/) || [])[1], d = this.hoyTg();
     if (cmd === "hoy") return this.decir(id, await this.calendarioTg(d, c.rol));
