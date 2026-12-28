@@ -263,10 +263,39 @@ function ensureTag(s, name, extra) {
   s.tags.push(t);
   return t;
 }
+// Grupos: cada etiqueta exacta (Claude, Neo, Walmart…) pertenece a un grupo (Herramientas, Casa…).
+// Un grupo es una etiqueta general de la marca o una creada como grupo (isGroup).
+function isGroupTag(t) {
+  return !!t && !t.group && (t.isGroup || B.tags.some((d) => d.id === t.id) || t.kind === "in" || t.kind === "skip");
+}
+function groupList(s) {
+  return s.tags.filter((t) => isGroupTag(t) && t.kind !== "in" && t.kind !== "skip" && t.id !== "Aviso de Square");
+}
+const SIN_GRUPO = "Sin grupo";
+function groupOf(tags, id) {
+  const t = tags.find((x) => x.id === id);
+  if (!t) return id || "Otros";
+  if (t.group) return t.group;
+  return isGroupTag(t) ? t.id : SIN_GRUPO;
+}
+function groupKeyboard(s, ti) {
+  const gs = groupList(s);
+  const rows = [];
+  for (let i = 0; i < gs.length; i += 3) rows.push(gs.slice(i, i + 3).map((g) => ({ text: `${em(g.id)} ${g.id}`, callback_data: `G|${s.tags.indexOf(g)}|${ti}` })));
+  rows.push([{ text: "➕ Grupo nuevo", callback_data: `G|new|${ti}` }]);
+  return { inline_keyboard: rows };
+}
+async function askGroup(s, chatId, ti) {
+  const t = s.tags[ti];
+  if (!t) return;
+  await tg(s, "sendMessage", { chat_id: chatId, parse_mode: "HTML", text: `🗂 ¿En qué grupo va <b>${esc(t.id)}</b>?\nAsí en los reportes se suma con las demás del mismo grupo.`, reply_markup: groupKeyboard(s, ti) });
+}
+
 function publicSettings(s) {
   const p = s.plaid || {};
   return {
     tags: s.tags,
+    groups: groupList(s).map((t) => t.id),
     rules: s.rules,
     clients: s.clients,
     bankFrom: s.bankFrom || B.bankFrom,
@@ -762,7 +791,7 @@ const who = (t) => {
 };
 const tagEmoji = {
   Ingresos: "💰", Salarios: "👥", Bonos: "🎁", Herramientas: "🛠", Publicidad: "📣", Carro: "🚗", Cuotas: "💳",
-  Equipos: "💻", Comida: "🍔", Compras: "🛍", Servicios: "🔌", "Impuestos y banco": "🏦", Otros: "📦", Transferencia: "🔁",
+  Equipos: "💻", Comida: "🍔", Compras: "🛍", Servicios: "🔌", "Impuestos y banco": "🏦", Otros: "📦", Transferencia: "🔁", Casa: "🏠", "Sin grupo": "❔",
 };
 const em = (tag) => tagEmoji[tag] || "🏷";
 
@@ -967,6 +996,23 @@ async function tgWebhook(req, env, u) {
     const q = u.callback_query;
     if (!chatOk(q.message && q.message.chat.id)) return new Response("ok");
     const [kind, idx, txId] = (q.data || "").split("|");
+    if (kind === "G") {
+      const t = s.tags[Number(txId)];
+      if (!t) { await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Ya no encuentro esa etiqueta" }); return new Response("ok"); }
+      if (idx === "new") {
+        const ask = await tg(s, "sendMessage", { chat_id: q.message.chat.id, parse_mode: "HTML", text: `✍️ Escríbeme el nombre del grupo nuevo para <b>${esc(t.id)}</b>. Ej: <i>Casa</i>`, reply_markup: { force_reply: true, input_field_placeholder: "Nombre del grupo" } });
+        await saveAsks(env, { [`${q.message.chat.id}:${ask.message_id}`]: "newgrp:" + txId });
+        await tg(s, "answerCallbackQuery", { callback_query_id: q.id });
+        return new Response("ok");
+      }
+      const g = s.tags[Number(idx)];
+      if (!g || !isGroupTag(g) || g === t) { await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Ese grupo ya no existe" }); return new Response("ok"); }
+      t.group = g.id; delete t.isGroup;
+      await putJ(env, "settings", s);
+      await tg(s, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, parse_mode: "HTML", text: `🗂 <b>${esc(t.id)}</b> → grupo ${em(g.id)} <b>${esc(g.id)}</b> ✅` });
+      await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Guardado" });
+      return new Response("ok");
+    }
     const txs = await getJ(env, "tx", []);
     const t = findTx(txs, txId);
     if (!t) { await tg(s, "answerCallbackQuery", { callback_query_id: q.id, text: "Ya no encuentro ese movimiento" }); return new Response("ok"); }
@@ -1102,6 +1148,18 @@ Ej: <i>Salario Ana</i>, <i>Canva</i>, <i>Gasolina</i>`
   if (m.reply_to_message) {
     const asks = await getJ(env, "asks", {});
     let txId = asks[`${m.chat.id}:${m.reply_to_message.message_id}`] || asks[m.reply_to_message.message_id];
+    if (txId && txId.startsWith("newgrp:")) {
+      const t = s.tags[Number(txId.slice(7))];
+      const name = text.replace(/\s+/g, " ").trim().slice(0, 30);
+      if (!t || !name) return new Response("ok");
+      const g = ensureTag(s, name, { isGroup: true });
+      if (g === t) { await say("Ponle al grupo un nombre distinto al de la etiqueta."); return new Response("ok"); }
+      if (!isGroupTag(g)) { delete g.group; g.isGroup = true; }
+      t.group = g.id; delete t.isGroup;
+      await putJ(env, "settings", s);
+      await say(`🗂 Grupo nuevo <b>${esc(g.id)}</b>. <b>${esc(t.id)}</b> → ${esc(g.id)} ✅`);
+      return new Response("ok");
+    }
     const mode = txId && /^new(tag|cli):/.test(txId) ? txId.slice(0, 6) : null;
     if (mode) txId = txId.slice(7);
     const t = txId && (findTx(txs, txId));
@@ -1116,6 +1174,7 @@ Ej: <i>Salario Ana</i>, <i>Canva</i>, <i>Gasolina</i>`
         await say(`🏷 Etiqueta nueva <b>${esc(tagObj.id)}</b> creada.
 ${em(tagObj.id)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</b> ${esc(who(t))} → <b>${esc(tagObj.id)}</b> ✅`);
       await closeAsks(env, s, t, byWho);
+        if (t.amount < 0 && !isGroupTag(tagObj) && !tagObj.group) { try { await askGroup(s, m.chat.id, s.tags.indexOf(tagObj)); } catch (e) {} }
       } else {
         const cname = name[0].toUpperCase() + name.slice(1);
         if (!s.clients.some((c) => c.toLowerCase() === cname.toLowerCase())) s.clients.push(cname);
@@ -1184,7 +1243,7 @@ ${em(tagObj.id)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</
     const d = today();
     const from = cmd === "/mes" ? d.slice(0, 8) + "01" : addDays(d, -((dow(d) - B.weekStart + 7) % 7));
     const r = summarize(txs, s.tags, from, d);
-    const lines = r.byTag.slice(0, 8).map((x) => `${em(x.tag)} ${esc(x.tag)}: <b>${money(x.total)}</b> <i>(${x.pct}%)</i>`).join("\n");
+    const lines = groupLines(r, 8);
     const cl = r.byClient.map((c) => `💰 ${esc(c.client)}: <b>${money(c.total)}</b>`).join("\n");
     await say(`📊 <b>${cmd === "/mes" ? "Este mes" : "Esta semana"}</b> (desde ${from})\n\n🟢 Entró: <b>${money(r.income)}</b>\n🔴 Salió: <b>${money(r.expenses)}</b>\n${r.net >= 0 ? "✨" : "⚠️"} Ganancia: <b>${money(r.net)}</b>\n\n${cl}\n\n${lines || "Sin gastos todavía."}`);
     return new Response("ok");
@@ -1299,9 +1358,17 @@ function summarize(txs, tags, from, to) {
   const tagsArr = Object.entries(byTag)
     .map(([tag, v]) => ({ tag, total: r2(v.total), n: v.n, pct: out ? Math.round((v.total / out) * 1000) / 10 : 0, items: v.items.sort((a, b) => b.amount - a.amount).slice(0, 6) }))
     .sort((a, b) => b.total - a.total);
+  const byGroup = {};
+  for (const x of tagsArr) {
+    const g = groupOf(tags, x.tag);
+    byGroup[g] = byGroup[g] || { group: g, total: 0, n: 0, tags: [] };
+    byGroup[g].total += x.total; byGroup[g].n += x.n;
+    byGroup[g].tags.push({ tag: x.tag, total: x.total });
+  }
+  const groupsArr = Object.values(byGroup).map((g) => Object.assign(g, { total: r2(g.total), pct: out ? Math.round((g.total / out) * 1000) / 10 : 0 })).sort((a, b) => b.total - a.total);
   const clientsArr = Object.entries(byClient).map(([client, v]) => ({ client, total: r2(v.total), n: v.n, orders: v.orders, sales: r2(v.sales) })).sort((a, b) => b.total - a.total);
   const top = inRange.filter((t) => t.amount < 0).sort((a, b) => a.amount - b.amount).slice(0, 5).map((t) => ({ name: t.merchant || t.name, amount: -t.amount, date: t.date, tag: t.tag }));
-  return { from, to, income: r2(inc), expenses: r2(out), net: r2(inc - out), n: inRange.length, byTag: tagsArr, byClient: clientsArr, top, orders, sales: r2(sales) };
+  return { from, to, income: r2(inc), expenses: r2(out), net: r2(inc - out), n: inRange.length, byTag: tagsArr, byGroup: groupsArr, byClient: clientsArr, top, orders, sales: r2(sales) };
 }
 
 const money = (n) => (n < 0 ? "−" : "") + "$" + Math.abs(Number(n || 0)).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -1317,19 +1384,20 @@ function narrate(cur, prev, kind) {
   const clientes = cur.byClient.map((c) => `${c.client} ${money(c.total)}`).join(", ");
   lines.push(`Entraron ${money(cur.income)}${clientes ? " (" + clientes + ")" : ""}.`);
   lines.push(`Salieron ${money(cur.expenses)} en ${cur.byTag.reduce((a, t) => a + t.n, 0)} gastos.`);
-  if (cur.byTag[0]) {
-    const t = cur.byTag[0];
-    lines.push(`Lo que más pesó fue ${t.tag}: ${money(t.total)} (${t.pct}% de los gastos).`);
+  const G = (r) => r.byGroup || (r.byTag || []).map((t) => ({ group: t.tag, total: t.total, pct: t.pct }));
+  if (G(cur)[0]) {
+    const t = G(cur)[0];
+    lines.push(`Lo que más pesó fue ${t.group}: ${money(t.total)} (${t.pct}% de los gastos).`);
   }
   const gan = cur.net >= 0 ? `Quedó una ganancia de ${money(cur.net)}` : `Se gastó ${money(-cur.net)} más de lo que entró`;
   const ch = pctChange(cur.net, prev.net);
   lines.push(gan + (ch != null && prev.net > 0 ? `, ${ch >= 0 ? "+" : ""}${ch}% frente a ${labPrev}.` : "."));
   // etiquetas que subieron mucho
   const up = [];
-  for (const t of cur.byTag) {
-    const p = prev.byTag.find((x) => x.tag === t.tag);
-    if (p && t.total > p.total * 1.3 && t.total - p.total > 50) up.push(`${t.tag} subió de ${money(p.total)} a ${money(t.total)}`);
-    if (!p && t.total > 100) up.push(`${t.tag} es nuevo ${lab}: ${money(t.total)}`);
+  for (const t of G(cur)) {
+    const p = G(prev).find((x) => x.group === t.group);
+    if (p && t.total > p.total * 1.3 && t.total - p.total > 50) up.push(`${t.group} subió de ${money(p.total)} a ${money(t.total)}`);
+    if (!p && t.total > 100) up.push(`${t.group} es nuevo ${lab}: ${money(t.total)}`);
   }
   if (up.length) lines.push("Ojo: " + up.slice(0, 3).join("; ") + ".");
   if (cur.orders) lines.push(`Los clientes reportaron ${cur.orders} órdenes por ${money(cur.sales)} en ventas.`);
@@ -1369,7 +1437,7 @@ async function buildReport(env, kind, refDate) {
     id: kind + "_" + from,
     kind, title, from, to,
     created: new Date().toISOString(),
-    cur, prev: { income: prev.income, expenses: prev.expenses, net: prev.net, byTag: prev.byTag.map((t) => ({ tag: t.tag, total: t.total })) },
+    cur, prev: { income: prev.income, expenses: prev.expenses, net: prev.net, byTag: prev.byTag.map((t) => ({ tag: t.tag, total: t.total })), byGroup: prev.byGroup.map((g) => ({ group: g.group, total: g.total })) },
     balance: plaidStore.items.length ? r2(balance) : null,
     text: narrate(cur, prev, kind),
   };
@@ -1384,25 +1452,52 @@ async function buildReport(env, kind, refDate) {
   reps = [rep].concat(reps.filter((r) => r.id !== rep.id)).slice(0, 120);
   await putJ(env, "reports", reps);
   await sendEmail(env, s, rep);
-  await tgReport(s, rep);
+  await markReportSent(env, rep.id, await tgReport(s, rep));
   return rep;
 }
+// Se anota si el reporte llegó a Telegram; si no, el cron lo reintenta (hasta 3 veces, el mismo día)
+async function markReportSent(env, id, ok) {
+  try {
+    const reps = await getJ(env, "reports", []);
+    const r = reps.find((x) => x.id === id);
+    if (!r) return;
+    if (ok) { r.sentAt = new Date().toISOString(); delete r.sendError; }
+    else r.sendTries = (r.sendTries || 0) + 1;
+    await putJ(env, "reports", reps);
+  } catch (e) {}
+}
+async function retryReports(env) {
+  const reps = await getJ(env, "reports", []);
+  const r = reps.find((x) => !x.sentAt && (x.sendTries || 0) > 0 && x.sendTries < 4 && Date.now() - Date.parse(x.created) < 24 * 3600e3);
+  if (!r) return;
+  const s = await settings(env);
+  await markReportSent(env, r.id, await tgReport(s, r));
+}
 
+// "Herramientas $300 (40%)" y debajo cada etiqueta del grupo
+function groupLines(r, max, bars) {
+  const gs = r.byGroup || (r.byTag || []).map((t) => ({ group: t.tag, total: t.total, pct: t.pct, tags: [{ tag: t.tag, total: t.total }] }));
+  return gs.slice(0, max).map((g) => {
+    const sub = g.tags.length > 1 || (g.tags[0] && g.tags[0].tag !== g.group) ? "\n    " + g.tags.slice(0, 6).map((x) => `${esc(x.tag)} ${money(x.total)}`).join(" · ") : "";
+    return `${em(g.group)} <b>${esc(g.group)}</b> ${money(g.total)}${bars ? `\n<code>${bars(g.pct)}</code> ${g.pct}%` : ` <i>(${g.pct}%)</i>`}${sub}`;
+  }).join("\n");
+}
 async function tgReport(s, rep) {
   if (!s.telegram || !s.telegram.chat_id) return;
   const bars = (pct) => "▰".repeat(Math.max(1, Math.round(pct / 10))) + "▱".repeat(Math.max(0, 10 - Math.round(pct / 10)));
-  const tags = rep.cur.byTag.slice(0, 10).map((t) => `${em(t.tag)} <b>${esc(t.tag)}</b> ${money(t.total)}\n<code>${bars(t.pct)}</code> ${t.pct}%`).join("\n");
+  const tags = groupLines(rep.cur, 10, bars);
   const cl = rep.cur.byClient.map((c) => `💰 ${esc(c.client)}: <b>${money(c.total)}</b>`).join("\n");
   const head = rep.kind === "month" ? "🗓 <b>CIERRE DEL MES</b>" : `📈 <b>${B.reportTitle}</b>`;
   const html = `${head}\n<b>${esc(rep.title)}</b>\n\n🟢 Entró <b>${money(rep.cur.income)}</b>\n🔴 Salió <b>${money(rep.cur.expenses)}</b>\n${rep.cur.net >= 0 ? "✨" : "⚠️"} Ganancia <b>${money(rep.cur.net)}</b>${rep.balance != null ? `\n🏦 Saldo <b>${money(rep.balance)}</b>` : ""}\n\n${cl}\n\n<b>En qué se fue la plata</b>\n${tags || "Sin gastos."}\n\n${B.emoji} ${esc(rep.text)}`;
   try {
     await tg(s, "sendMessage", { _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML", text: html.slice(0, 4000), reply_markup: { inline_keyboard: [[{ text: "Abrir el panel", url: B.panel }]] } });
-  } catch (e) {}
+    return true;
+  } catch (e) { return false; }
 }
 
 async function sendEmail(env, s, rep) {
   if (!s.resendKey || !s.email) return;
-  const rows = rep.cur.byTag.map((t) => `<tr><td style="padding:6px 10px">${t.tag}</td><td style="padding:6px 10px;text-align:right">${money(t.total)}</td><td style="padding:6px 10px;text-align:right;color:#888">${t.pct}%</td></tr>`).join("");
+  const rows = (rep.cur.byGroup || rep.cur.byTag.map((t) => ({ group: t.tag, total: t.total, pct: t.pct, tags: [] }))).map((t) => `<tr><td style="padding:6px 10px"><b>${esc(t.group)}</b>${t.tags.length > 1 || (t.tags[0] && t.tags[0].tag !== t.group) ? `<br><span style="color:#888;font-size:12px">${t.tags.map((x) => `${esc(x.tag)} ${money(x.total)}`).join(" · ")}</span>` : ""}</td><td style="padding:6px 10px;text-align:right">${money(t.total)}</td><td style="padding:6px 10px;text-align:right;color:#888">${t.pct}%</td></tr>`).join("");
   const html = `<div style="font-family:Helvetica,Arial,sans-serif;background:#0b0b10;color:#f3ede2;padding:28px;border-radius:14px">
     <div style="color:#D6B25E;letter-spacing:.2em;font-size:11px;text-transform:uppercase">${B.app}</div>
     <h2 style="margin:6px 0 16px">${rep.title}</h2>
@@ -1546,7 +1641,7 @@ async function handle(req, env) {
         if (body.plaid.secret) s.plaid.secret = String(body.plaid.secret).trim();
         if (body.plaid.env) s.plaid.env = body.plaid.env === "production" ? "production" : "sandbox";
       }
-      if (Array.isArray(body.tags)) s.tags = body.tags.filter((t) => t && t.id).map((t) => ({ id: String(t.id).slice(0, 40), color: t.color || "#7D8597", kind: t.kind || undefined, group: t.group || undefined }));
+      if (Array.isArray(body.tags)) s.tags = body.tags.filter((t) => t && t.id).map((t) => ({ id: String(t.id).slice(0, 40), color: t.color || "#7D8597", kind: t.kind || undefined, group: t.group || undefined, isGroup: t.isGroup || undefined }));
       if (Array.isArray(body.rules)) s.rules = body.rules.filter((r) => r && (r.match || r.amount) && r.tag).map((r) => ({ match: r.match ? String(r.match).slice(0, 60) : undefined, amount: r.amount ? Number(r.amount) : undefined, tag: r.tag, client: r.client || undefined, dir: r.dir || undefined }));
       if (Array.isArray(body.clients)) s.clients = body.clients.map(String).filter(Boolean);
       if (body.bankFrom && /^\d{4}-\d{2}-\d{2}$/.test(body.bankFrom)) s.bankFrom = body.bankFrom;
@@ -1787,6 +1882,7 @@ export default {
     const d = today();
     // Cada hora: revisa el banco (además Plaid avisa al instante por webhook)
     try { await syncAll(env); } catch (e) {}
+    try { await retryReports(env); } catch (e) {}
     const hour = new Date(event.scheduledTime).getUTCHours();
     if (B.reportHour) {
       // ABBA: sábado a las 8 p.m. de Miami, haya o no horario de verano
