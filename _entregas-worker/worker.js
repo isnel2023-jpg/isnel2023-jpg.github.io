@@ -686,7 +686,7 @@ export class Entregas extends DurableObject {
       if (!["pendiente", "fallida"].includes(o.estado)) throw new Fallo(409, "no", "Esa entrega ya estaba terminada.");
       Object.assign(o, { estado: "entregada", fin: Date.now(), manual: true, aMano: true, motivo: "" });
     }
-    if (b.millas !== undefined) { const m = Number(b.millas); if (!(m >= 0 && m < 1000)) throw new Fallo(400, "invalid", "Revisa las millas."); if (["pendiente", "en_camino"].includes(o.estado)) { if (m > 0) o.ov.millas = r1(m); else delete o.ov.millas; } else this.cobrar(o, m); }
+    if (b.millas !== undefined) { const m = Number(b.millas); if (!(m >= 0 && m < 1000)) throw new Fallo(400, "invalid", "Revisa las millas."); if (["pendiente", "en_camino"].includes(o.estado) && !o.src.cerrada) { if (m > 0) o.ov.millas = r1(m); else delete o.ov.millas; } else this.cobrar(o, m); }
     if (b.quitarCargo) delete o.cargo;
     o.cambios = [...(o.cambios || []), { t: Date.now(), quien: "Admin", txt: Object.keys(b).filter((k) => k !== "id").join(", ") }].slice(-20);
     this.guardar(o); return { ok: true };
