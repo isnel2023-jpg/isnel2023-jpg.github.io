@@ -24,7 +24,7 @@ section,.pila{display:grid;gap:14px}main>*+*{margin-top:18px}
 .sello.ok{background:var(--ok2);color:var(--ok)}.sello.mal{background:var(--mal2);color:var(--mal)}
 .fila{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .hora{font:700 2.9rem/1 "Bricolage Grotesque",sans-serif;font-variant-numeric:tabular-nums}
-.datos{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.datos{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
 .datos div{background:var(--bg);border-radius:12px;padding:10px 8px;text-align:center;font-size:.88rem;color:var(--mut)}.datos b{display:block;font-size:1.25rem;color:var(--ink);font-variant-numeric:tabular-nums}
 ol.par{list-style:none;margin:0;padding:0;display:grid;gap:0}
 ol.par li{display:grid;grid-template-columns:36px 1fr;gap:12px;padding:12px 0;border-top:1px solid var(--lin)}ol.par li:first-child{border-top:0}

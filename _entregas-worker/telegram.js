@@ -35,7 +35,7 @@ export const telegram = {
     catch (e) { console.warn(e.message); if (e.nuevo) { this.mudarChat(chat, e.nuevo); await mandar(e.nuevo).catch((x) => console.warn(x.message)); } else if (e.codigo === 403) this.quitarChat(chat); } // bloqueó el bot
   },
   // marca: a quién le toca ("gaby", "abba" o null = solo quien ve todo)
-  async publicar(marca, texto, botones) { for (const c of this.bot()?.chats || []) if (c.rol === "todo" || c.rol === marca) await this.decir(c.id, texto, botones); },
+  async publicar(marca, texto, botones, soloTodo = "") { for (const c of this.bot()?.chats || []) if (c.rol === "todo" || c.rol === marca) await this.decir(c.id, c.rol === "todo" ? texto + soloTodo : texto, botones); },
   // Igual que publicar, con una foto guardada. Si la foto no sale, el mensaje llega sin ella.
   async publicarFoto(marca, foto, texto, botones) {
     const r = this.sql.exec("SELECT datos FROM fotos WHERE id=?", foto).toArray()[0], t = this.teclas(botones);
