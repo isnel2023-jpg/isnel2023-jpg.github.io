@@ -334,7 +334,7 @@ export class Entregas extends DurableObject {
     const e = this.ef(o), g = this.punto(e.direccion) || {}, s = o.src;
     const fotos = this.sql.exec("SELECT id, compartida FROM fotos WHERE orden=? AND tipo='entrega' ORDER BY t", o.id).toArray();
     return { id: o.id, marca: s.marca, empresa: NOMBRE[s.marca], no: s.no, producto: s.producto, extras: s.extras, saldo: s.saldo, cliente: s.cliente, tel: e.recibeTel || (e.recibe ? "" : s.tel), telCliente: s.tel, ...e, zona: g.zona || "", zip: g.zip || this.zip(e.direccion), aprox: !!g.aprox,
-      estado: o.estado, anulada: !this.viva(o), salio: o.salio || 0, fin: o.fin || 0, recibio: o.recibio || "", cobro: o.cobro || 0, metodo: o.metodo || "", motivo: o.motivo || "", sinFoto: o.sinFoto || "", fotos };
+      millasOrden: o.ov?.millas || s.millas || 0, aMano: !!o.aMano, estado: o.estado, anulada: !this.viva(o), salio: o.salio || 0, fin: o.fin || 0, recibio: o.recibio || "", cobro: o.cobro || 0, metodo: o.metodo || "", motivo: o.motivo || "", sinFoto: o.sinFoto || "", fotos };
   }
   conDetalle(plan) { return { ...plan, viajes: plan.viajes.map((v) => ({ ...v, paradas: v.paradas.map((x) => ({ ...this.detalle(x.id), ...x })) })), sin: plan.sin.map((x) => ({ ...this.detalle(x.id), ...x })) }; }
 
@@ -642,6 +642,11 @@ export class Entregas extends DurableObject {
     for (const k of ["direccion", "recibe", "recibeTel", "hora"]) if (b[k] !== undefined) o.ov[k] = txt(b[k]);
     if (b.excluir !== undefined) { if (enCarro) throw new Fallo(409, "no", "Esa entrega ya va en el carro."); o.ov.excluir = !!b.excluir; }
     if (b.reprogramar && o.estado === "fallida") { if (enCarro) throw new Fallo(409, "no", "Espera a que el repartidor termine esta ruta."); o.estado = "pendiente"; o.motivo = ""; o.salio = o.fin = 0; }
+    if (b.entregada) { // ya se hizo sin pasar por el portal del repartidor
+      if (enCarro) throw new Fallo(409, "no", "Esa entrega ya va en el carro. La termina el repartidor.");
+      if (!["pendiente", "fallida"].includes(o.estado)) throw new Fallo(409, "no", "Esa entrega ya estaba terminada.");
+      Object.assign(o, { estado: "entregada", fin: Date.now(), manual: true, aMano: true, motivo: "" });
+    }
     if (b.millas !== undefined) { const m = Number(b.millas); if (!(m >= 0 && m < 1000)) throw new Fallo(400, "invalid", "Revisa las millas."); this.cobrar(o, m); }
     if (b.quitarCargo) delete o.cargo;
     o.cambios = [...(o.cambios || []), { t: Date.now(), quien: "Admin", txt: Object.keys(b).filter((k) => k !== "id").join(", ") }].slice(-20);

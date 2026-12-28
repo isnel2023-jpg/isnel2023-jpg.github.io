@@ -7,29 +7,6 @@
   const kb = (b) => (b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB");
   const when = (t) => new Date(t).toLocaleString("es", { dateStyle: "short", timeStyle: "short" });
   const api = (p, o) => Lion.call(p, Object.assign({ raw: true }, o || {}));
-  // tablero de la competencia semanal (lo calcula el servidor)
-  async function paintTeam() {
-    const el = document.getElementById("aTeam"); if (!el) return;
-    let t; try { t = await api("/equipo"); } catch (e) { return; }
-    if (!t || !t.personas) return;
-    const top = t.niveles[t.niveles.length - 1].at, pct = (v) => Math.min(100, Math.round((v / top) * 100));
-    el.innerHTML = `<section class="panel"><div class="panel-h"><h2>🎯 Meta individual · ${esc(t.month)}</h2><span class="muted">Cada vendedor por su cuenta</span></div>
-      <div class="comp-rows">${t.personas.map((p) => `<div class="comp-row"><span class="comp-pos">${p.ganado ? "✅" : "·"}</span><span class="comp-name">${esc(p.name)}<small class="muted">${p.orders} órdenes${p.ganado ? " · " + esc(p.ganado.label) : ""}</small></span><span class="comp-bar"><i style="width:${pct(p.total)}%"></i></span><b class="num">${money(p.total)}${p.next ? ` <span class="muted" style="font-weight:400">faltan ${money(p.next.at - p.total)}</span>` : ""}</b></div>`).join("")}</div>
-      <p class="muted" style="margin:0;font-size:.85rem">Niveles: ${t.niveles.map((n) => `${money(n.at)} → ${esc(n.label)}`).join(" · ")}. No se suman: vale el más alto. Aparte, base de $200 y 2%.</p></section>`;
-  }
-  async function paintComp() {
-    const el = document.getElementById("aComp"); if (!el) return;
-    let r; try { r = await api("/competencia"); } catch (e) { return; }
-    if (!r || !r.active || !r.weeks || !r.weeks.length) return;
-    const w = r.weeks[0], ps = w.people, top = Math.max(1, ...ps.map((p) => p.total));
-    const left = (() => { const d = w.end - Date.now(); if (d <= 0) return "semana cerrada"; const h = Math.floor(d / 36e5); return h >= 24 ? `faltan ${Math.floor(h / 24)} d ${h % 24} h` : `faltan ${h} h`; })();
-    const fd = (k) => k.slice(8, 10) + "/" + k.slice(5, 7);
-    const hist = r.weeks.slice(1).map((x) => `<tr><td>${fd(x.startDay)} – ${fd(x.endDay)}</td><td>${x.winner ? "🏆 " + esc(x.winner) : x.tie ? "Empate" : "—"}</td>${x.people.map((p) => `<td class="r">${esc(p.name)} ${money(p.total)}</td>`).join("")}</tr>`).join("");
-    el.innerHTML = `<section class="panel comp"><div class="panel-h"><h2>🏆 ${esc(r.name)}</h2><span class="muted">Lunes ${fd(w.startDay)} a sábado ${fd(w.endDay)} (hora Miami) · ${left}</span></div>
-      <div class="comp-rows">${ps.map((p, i) => `<div class="comp-row"><span class="comp-pos">${ps[0].total === 0 ? "·" : ["🥇", "🥈", "🥉"][i] || i + 1}</span><span class="comp-name">${esc(p.name)}<small class="muted">${p.orders} orden${p.orders === 1 ? "" : "es"}</small></span><span class="comp-bar"><i style="width:${Math.round((p.total / top) * 100)}%"></i></span><b class="num">${money(p.total)}</b></div>`).join("")}</div>
-      <p class="muted" style="margin:0;font-size:.85rem">El sábado a las 11:55 p. m. te llega un correo con el ganador. El domingo no cuenta. Cuenta el dinero vendido (órdenes nuevas + extras − ajustes, sin canceladas).</p>
-      ${hist ? `<div class="scroll"><table class="t"><thead><tr><th>Semana</th><th>Ganador</th><th colspan="${ps.length}">Vendido</th></tr></thead><tbody>${hist}</tbody></table></div>` : ""}</section>`;
-  }
   // ventas de todas las empresas: hoy, semana en curso (lun a dom) y mes, hora Miami. Solo lo ve el administrador.
   async function paintVentas() {
     const el = document.getElementById("aVentas"); if (!el) return;
@@ -163,8 +140,6 @@
     <div id="aVentas">${(setTimeout(paintVentas, 0), '<section class="panel"><div class="empty">Cargando ventas…</div></section>')}</div>
     <div id="aEntregas">${(setTimeout(() => { const el = document.getElementById("aEntregas"); if (el && window.LionEntregas) LionEntregas.admin(el); }, 0), "")}</div>
     <div id="aSms">${(setTimeout(paintSms, 0), "")}</div>
-    <div id="aTeam">${(setTimeout(paintTeam, 0), "")}</div>
-    <div id="aComp">${(setTimeout(paintComp, 0), "")}</div>
     <section class="panel"><div class="panel-h"><h2>Empresas y colaboradores</h2><button class="btn sm pri" type="button" data-newp>+ Nueva empresa</button></div>
       <p class="muted" style="margin:0">Cada empresa tiene su portal. Sus colaboradores comparten los leads y las órdenes; cada uno entra con su propia contraseña y tiene sus propias metas, turno y comisión.</p>
       ${workers.map((w) => { const ms = M.filter((x) => x.portal === w.id); return `<div class="list" style="gap:6px">
@@ -177,6 +152,7 @@
     <section class="panel"><div class="panel-h"><h2>📲 Contenido (Trello)</h2><button class="btn sm" type="button" id="ctRef">Actualizar</button></div>
       <p class="muted" style="margin:0">Santi crea · Jackeline programa · Isnel y Valery aprueban Abba y Lion. Datos en vivo de los tableros Posts e Historias.</p>
       <div id="ctCal"></div><div id="ctOut"><div class="empty">Cargando…</div></div></section>
+    <details><summary style="cursor:pointer;padding:8px 4px"><b>Configuración, cierres y registro</b> <span class="muted">· administradores, tareas automáticas, cierre de mes, espacio</span></summary><div style="display:grid;gap:16px;margin-top:8px">
     <section class="panel"><div class="panel-h"><h2>Administradores</h2></div>
       <div class="list">${W.filter((w) => w.role === "admin").map((w) => `<div class="row"><div class="main"><div class="t">${esc(w.name)} <span class="pill acc">admin</span></div></div><div class="acts" style="flex-direction:row"><button class="btn sm" type="button" data-pw="${esc(w.id)}">Cambiar contraseña</button></div></div>`).join("")}</div>
     </section>
@@ -199,7 +175,7 @@
     <section class="panel"><div class="panel-h"><h2>Archivos de cierres</h2><button class="btn sm" type="button" id="arRef">Actualizar</button></div><div id="arOut" class="list"><div class="empty">Cargando…</div></div></section>
     <section class="panel"><div class="panel-h"><h2>Espacio usado</h2></div><div id="stOut"><div class="empty">Cargando…</div></div></section>
     <section class="panel"><div class="panel-h"><h2>Registro de actividad</h2><select id="auW" aria-label="Filtrar"><option value="">Todas las empresas</option>${workers.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join("")}</select></div>
-      <p class="muted" style="margin:0">Quién hizo qué, cuándo y desde dónde. Nadie puede borrar este registro.</p><div id="auOut"><div class="empty">Cargando…</div></div></section>`;
+      <p class="muted" style="margin:0">Quién hizo qué, cuándo y desde dónde. Nadie puede borrar este registro.</p><div id="auOut"><div class="empty">Cargando…</div></div></section></div></details>`;
     bind();
     archives(); storage(); auditLog(); contenido(); ctCalendar();
     const cr = document.getElementById("ctRef"); if (cr) cr.onclick = contenido;
