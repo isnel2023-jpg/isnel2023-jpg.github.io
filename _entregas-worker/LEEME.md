@@ -49,6 +49,10 @@ npx wrangler secret put INICIAL
 - **Avisos al repartidor:** `avisos.js` manda notificaciones al celular (Web Push) desde un cron de 5 minutos: cuántos
   deliveries hay, 30 y 10 minutos antes de salir, a la hora de salir, si va tarde y si entra uno nuevo. Las llaves
   se crean solas en el servidor. En iPhone solo funciona con el portal agregado a la pantalla de inicio.
+- **Órdenes que deben dinero:** al llegar, el repartidor toma una foto del ramo y pregunta por el pago a los contactos de
+  esa empresa (Ajustes). La foto sale también por el bot, con botones para cobrarle al cliente, "Ya pagó" y "Que reciba
+  cash", y en el panel. "Ya entregué" aparece cuando responden, o cuando él marca lo que le dijeron por teléfono. El
+  cash queda como pendiente hasta que diga que lo entregó a la persona puesta en Ajustes.
 - **Gasolina:** el repartidor la pide, el administrador toca "Ya se los di" y queda anotada.
 - **Cambios de una orden ya subida:** el vendedor de Gaby toca "Avisar a Isnel" en el calendario (`POST /agenda/cambio`).
   Una dirección nueva pide las millas exactas otra vez, la ve el repartidor y queda como aviso en el panel hasta marcar "Visto".
@@ -57,7 +61,7 @@ npx wrangler secret put INICIAL
   deliveries nuevos, cancelados, entregados y con problema, con cuáles se unen, gasolina y turno, y manda el calendario
   antes y después del turno. También agrega deliveries escritos o en nota de voz: Workers AI los lee, y solo se guardan
   cuando la persona toca "Agregar". Si después la orden se crea en el portal, queda una sola.
-- **Fotos:** las de entregas se borran a los 90 días y las del tablero a los 400.
+- **Fotos:** las de entregas y las del ramo al llegar se borran a los 90 días y las del tablero a los 400.
 
 La cabecera del código del portal dice que se genera con `build/build.py`, que no está en este repo. Si se vuelve a
 generar, hay que conservar `P.marcarEntregada`, `conEntrega`, los huecos

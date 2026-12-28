@@ -51,18 +51,24 @@
   function conCola(o) {
     const x = { ...o, fotos: o.fotos || [] };
     for (const c of cola) {
-      if (c.foto && c.orden === o.id) x.fotos = [...x.fotos, { local: c.foto, compartida: 0 }];
+      if (c.foto && c.pago && c.orden === o.id) x.fotoPago = c.foto;
+      else if (c.foto && c.orden === o.id) x.fotos = [...x.fotos, { local: c.foto, compartida: 0 }];
       if (c.ruta === "/foto/compartida" && c.cuerpo.ordenes.includes(o.id)) x.fotos = x.fotos.map((f) => ({ ...f, compartida: 1 }));
       if (!c.cuerpo || c.cuerpo.id !== o.id) continue;
       if (c.ruta === "/parada/iniciar") { x.estado = "en_camino"; x.salio = c.t; }
+      if (c.ruta === "/parada/pago" && !(x.pago && x.pago.resp)) x.pago = { foto: "", resp: "", ...x.pago, t: c.t };
+      if (c.ruta === "/parada/pagoresp" && !(x.pago && x.pago.resp)) x.pago = { ...x.pago, resp: c.cuerpo.resp };
       if (c.ruta === "/parada/entregada") Object.assign(x, { estado: "entregada", fin: c.t, recibio: c.cuerpo.recibio });
       if (c.ruta === "/parada/fallo") Object.assign(x, { estado: "fallida", fin: c.t, motivo: c.cuerpo.motivo });
     }
     return x;
   }
+  // La parada donde está parado esperando que le digan si la orden ya se pagó
+  const esperando = () => (R && R.activa ? R.activa.paradas.map(conCola).find((o) => o.estado === "en_camino" && !o.anulada && o.saldo > 0 && o.pago && o.pago.t && !o.pago.resp) : null);
   async function traer() {
     if (!token) return;
-    try { R = await api("/ruta"); p("ruta", JSON.stringify(R)); } catch (e) { if (!R) app.innerHTML = `<p class="nada">${esc(e.message)}</p><button class="btn" type="button" data-a="recargar">Intentar otra vez</button>`; return; }
+    const e = esperando();
+    try { R = await api("/ruta"); p("ruta", JSON.stringify(R)); if (e) { const o = R.activa && R.activa.paradas.find((x) => x.id === e.id); if (o && o.pago && o.pago.resp) avisar(o.pago.resp === "cash" ? `Recibe ${plata(o.saldo)} en cash.` : "Ya pagó. Entrega la orden."); } } catch (e) { if (!R) app.innerHTML = `<p class="nada">${esc(e.message)}</p><button class="btn" type="button" data-a="recargar">Intentar otra vez</button>`; return; }
     if (!pant && !tablero) pintar();
   }
 
@@ -73,10 +79,11 @@
     do { const k = Math.min(1, lado / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement("canvas"); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); b = await new Promise((ok) => c.toBlob(ok, "image/jpeg", q)); lado -= 250; q -= 0.1; } while (b && b.size > 9e5 && lado > 500);
     URL.revokeObjectURL(url); if (!b) throw new Error("Esa foto no se pudo leer. Toma otra."); return b;
   }
+  const fotoPago = new Map(); // la foto del ramo que se manda al preguntar por el pago
   const fotos = new Map(), urls = new WeakMap(); // las fotos se bajan antes para que compartir funcione con un solo toque
   const urlDe = (b) => { if (!urls.has(b)) urls.set(b, URL.createObjectURL(b)); return urls.get(b); };
   async function blobDe(f) { if (f.local) return f.local; if (!fotos.has(f.id)) fotos.set(f.id, await api("/foto/" + f.id)); return fotos.get(f.id); }
-  function ponerFotos() { app.querySelectorAll("img[data-f]").forEach((i) => { const o = hechas().find((x) => x.id === i.dataset.o), f = o && o.fotos[+i.dataset.f]; if (f) blobDe(f).then((b) => (i.src = urlDe(b))).catch(() => {}); }); }
+  function ponerFotos() { app.querySelectorAll("img[data-f]").forEach((i) => { const o = hechas().find((x) => x.id === i.dataset.o), f = o && o.fotos[+i.dataset.f]; if (f) blobDe(f).then((b) => (i.src = urlDe(b))).catch(() => {}); }); app.querySelectorAll("img[data-pago]").forEach((i) => blobPago(buscar(i.dataset.pago)).then((b) => b && (i.src = urlDe(b))).catch(() => {})); }
   const botonFoto = (id, t, clase = "btn pri") => `<label class="${clase} foto">${t}<input type="file" accept="image/*" capture="environment" id="${id}"></label>`;
 
   // ---------- piezas
@@ -132,17 +139,41 @@
     }
     return mandar() + `<section class="card"><h1>${hechas().length ? "Entregas terminadas" : "No hay entregas por ahora"}</h1><p class="mut">${falta ? "Antes de irte a casa, manda las fotos al grupo y luego anota las millas del carro." : "Si entra una orden nueva, aparece aquí sola. Tu turno es hasta las " + hora(R.horario[1]) + "."}</p>${R.taller && hechas().length ? `<a class="btn" target="_blank" rel="noopener" href="${mapa(R.taller)}">Volver al taller en Google Maps</a>` : ""}<button class="btn pri" type="button" data-a="cerrar">Terminar turno</button></section>` + sinUbicar(plan);
   }
+  // Orden que debe dinero: al llegar manda la foto del ramo, pregunta cómo es el pago y no entrega hasta que le respondan
+  const quienes = (o, u = " o ") => ((R.contactos || {})[o.marca] || []).map((c) => c.nombre).join(u) || "la oficina";
+  const msjPago = (o) => `Ya estoy aquí con la orden #${o.no} de ${o.empresa} (${o.cliente || o.recibe}). Esta es la foto del ramo. Debe ${plata(o.saldo)}. ¿Ya pagó o recibo cash?`;
+  function pago(o) {
+    const g = o.pago || {}, debe = `<p class="cobrar">ESTA ORDEN DEBE ${plata(o.saldo)}</p>`;
+    if (g.resp === "pagado") return '<p class="nota bien"><b>✅ Ya pagó.</b> Puedes entregar la orden.</p>';
+    if (g.resp === "cash") return `<p class="cobrar">RECIBE ${plata(o.saldo)} EN CASH</p><p class="nota">Recibe el dinero y después entrega las flores.${R.cashA ? ` Ese cash se lo entregas a ${esc(R.cashA)}.` : ""}</p>`;
+    if (!g.t) return `${debe}<div class="pila"><h2>Cuando llegues, no la entregues todavía</h2><p>Tómale una foto al ramo y pregúntale a <b>${esc(quienes(o))}</b> cómo es el tema del pago.</p>${botonFoto("fPago", "📷 Ya llegué: foto del ramo")}</div>`;
+    return `${debe}<div class="pila"><h2>Espera la respuesta. No la entregues todavía.</h2><img class="ver" data-pago="${esc(o.id)}" alt="Foto del ramo"><button class="btn pri" type="button" data-a="mandarPago" data-id="${esc(o.id)}">Mandar la foto a ${esc(quienes(o, " y "))}</button><p class="mut ch">Se abre para compartir: escoge WhatsApp y marca a ${esc(quienes(o, " y "))}. El mensaje ya va escrito.</p>${contactos(o.marca, msjPago(o))}
+      <p class="mut">Si aprueban desde la oficina, aquí sale solo. Si te responden por teléfono, marca lo que te dijeron:</p><button class="btn" type="button" data-resp="pagado" data-id="${esc(o.id)}">Me dijeron que ya pagó</button><button class="btn" type="button" data-resp="cash" data-id="${esc(o.id)}">Me dijeron que reciba ${plata(o.saldo)} en cash</button>${botonFoto("fPago", "Tomar otra foto", "btn lnk")}</div>`;
+  }
+  const blobPago = async (o) => o.fotoPago || fotoPago.get(o.id) || (o.pago && o.pago.foto ? blobDe({ id: o.pago.foto }) : null);
+  async function mandarPago(id) {
+    const o = buscar(id), b = o.fotoPago || fotoPago.get(id) || (o.pago && fotos.get(o.pago.foto)), text = msjPago(o); // sin esperar la red: compartir solo funciona pegado al toque
+    if (!b) return avisar("La foto todavía está cargando. Toca otra vez en un segundo.", true);
+    const files = [new File([b], `orden-${o.no}.jpg`, { type: "image/jpeg" })];
+    if (!navigator.canShare || !navigator.canShare({ files })) return avisar("Este teléfono no deja mandar la foto desde aquí. Usa el botón de WhatsApp y agrega la foto.", true);
+    try { await navigator.share({ files, text }); } catch (e) { if (e.name !== "AbortError") avisar("No se pudo abrir WhatsApp. Intenta otra vez.", true); }
+  }
+  // El cash que recibió y todavía no ha entregado en la oficina
+  function cash() {
+    const dados = cola.filter((c) => c.ruta === "/cash").flatMap((c) => c.cuerpo.ids), xs = (R.cash || []).filter((x) => !dados.includes(x.id)); if (!xs.length) return "";
+    return `<section class="card"><h2>💵 Tienes ${plata(xs.reduce((s, x) => s + x.monto, 0))} en cash</h2><p>Entrégaselo a <b>${esc(R.cashA || "la oficina")}</b>: ${xs.map((x) => `orden ${esc(x.no)}, ${plata(x.monto)}`).join("; ")}.</p><button class="btn" type="button" data-a="cash">Ya se lo entregué</button></section>`;
+  }
   function parada(o, n, total) {
-    const quien = o.recibe || o.cliente, yendo = o.estado === "en_camino";
+    const quien = o.recibe || o.cliente, yendo = o.estado === "en_camino", debe = o.saldo > 0, libre = !debe || (o.pago && o.pago.resp);
     return `<section class="card"><div class="fila"><span class="sello ok">Entrega ${n} de ${total}</span>${sello(o)}</div>
       <div><h1>${esc(quien || "Cliente")}</h1><p class="mut">Orden ${esc(o.no || "sin número")} · ${esc(cuandoPide(o))}</p></div>
       <p><b>${esc(o.producto || "Flores")}</b>${o.extras.length ? "<br>" + esc(o.extras.join(", ")) : ""}</p>
-      ${o.saldo > 0 ? `<p class="cobrar">COBRAR ${plata(o.saldo)} antes de entregar</p>` : ""}
+      ${debe && !yendo ? `<p class="cobrar">ESTA ORDEN DEBE ${plata(o.saldo)}</p><p class="mut">Al llegar, antes de entregarla, pregúntale a ${esc(quienes(o))} cómo es el tema del pago.</p>` : ""}
       ${o.aprox ? '<p class="nota mal">El mapa no encontró la dirección exacta. Llama antes de salir para confirmarla.</p>' : ""}
       ${yendo ? `<a class="dir" target="_blank" rel="noopener" href="${mapa(o.direccion)}">${esc(o.direccion)}<small>Abrir en Google Maps</small></a>` : `<p><b>${esc(o.direccion)}</b><br><span class="mut">${o.millas != null ? o.millas + " millas de camino" : ""}${o.llega != null ? " · llegas a las " + hora(o.llega) : ""}</span></p>${avisar1(o)}<a class="btn pri" target="_blank" rel="noopener" data-iniciar="${esc(o.id)}" href="${mapa(o.direccion)}">Iniciar delivery</a><p class="mut ch">Se abre Google Maps con la dirección. Cuando llegues, vuelve aquí.</p>`}
       ${yendo ? `
-      ${avisar1(o)}<h2>Al llegar</h2><ol class="pasos">${R.instrucciones.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>
-      <button class="btn ok" type="button" data-a="entregar" data-id="${esc(o.id)}">Ya entregué</button><button class="btn lnk" type="button" data-a="fallo" data-id="${esc(o.id)}">No pude entregar</button>` : ""}<button class="btn sm" type="button" data-a="problema" data-id="${esc(o.id)}">⚠️ Tengo un problema</button></section>`;
+      ${avisar1(o)}${debe ? pago(o) : ""}<h2>Al llegar</h2><ol class="pasos">${R.instrucciones.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>
+      ${libre ? `<button class="btn ok" type="button" data-a="entregar" data-id="${esc(o.id)}">Ya entregué</button>` : ""}<button class="btn lnk" type="button" data-a="fallo" data-id="${esc(o.id)}">No pude entregar</button>` : ""}<button class="btn sm" type="button" data-a="problema" data-id="${esc(o.id)}">⚠️ Tengo un problema</button></section>`;
   }
   // Mensajes ya escritos con los datos de la orden. Al que compró se le cuenta de su orden; a quien recibe no se le dice qué es, por si es sorpresa.
   function avisar1(o) {
@@ -204,13 +235,13 @@
     return `<section class="card"><h1>Entrega a ${esc(o.recibe || o.cliente || "cliente")}</h1><p class="mut">${esc(o.empresa)} · orden ${esc(o.no)}</p>
       ${pant.fotos.length ? `<div class="min">${pant.fotos.map((b) => `<img src="${urlDe(b)}" alt="Foto de la entrega">`).join("")}</div>${pant.fotos.length < 4 ? botonFoto("fEnt", "Agregar otra foto", "btn sm") : ""}` : botonFoto("fEnt", "📷 Foto del ramo entregado")}
       <label>¿Quién lo recibió?<input type="text" id="recibio" autocomplete="off" maxlength="80" value="${esc(pant.recibio)}"></label>
-      ${o.saldo > 0 ? `<p class="cobrar">Había que cobrar ${plata(o.saldo)}</p><label>¿Cómo pagó?<select id="metodo"><option value="">Escoge</option>${["Efectivo", "Zelle", "Tarjeta", "Ya había pagado", "No pagó"].map((m) => `<option ${pant.metodo === m ? "selected" : ""}>${m}</option>`).join("")}</select></label>` : ""}
+      ${o.saldo > 0 && o.pago && o.pago.resp === "cash" ? `<label>¿Cuánto cash recibiste? Debía ${plata(o.saldo)}<input type="text" inputmode="decimal" id="cobro" autocomplete="off" maxlength="8" value="${esc(pant.cobro)}"></label>` : ""}
       <p class="err" id="enErr" role="alert"></p><button class="btn ok" type="button" data-a="listo">Listo, entregado</button>
       ${pant.fotos.length ? "" : '<button class="btn lnk" type="button" data-a="sinFoto">No pude tomar foto</button>'}<button class="btn lnk" type="button" data-a="volver">Volver</button></section>`;
   }
   const pantFallo = () => `<section class="card"><h1>¿Qué pasó?</h1><p class="mut">Esta orden vuelve a la oficina para reprogramarla. Trae las flores de regreso.</p>${["No había nadie", "No contesta el teléfono", "La dirección está mal", "No la quiso recibir", "No pagó"].map((m) => `<button class="btn" type="button" data-motivo="${m}">${m}</button>`).join("")}<label>Otra cosa<input type="text" id="otro" maxlength="180"></label><button class="btn" type="button" data-a="otro">Guardar</button><button class="btn lnk" type="button" data-a="volver">Volver</button></section>`;
   const pantHechas = () => { const xs = hechas(); return mandar() + (xs.length ? `<section class="card"><h2>Hechas hoy</h2><ol class="par">${xs.map((o) => `<li><span class="num ${o.estado === "entregada" ? "ok" : "mal"}">${o.estado === "entregada" ? "✓" : "✕"}</span><div><b>${esc(o.recibe || o.cliente)}</b> · ${horaT(o.fin)}<div class="mut ch">${esc(o.empresa)} · orden ${esc(o.no)}<br>${o.estado === "entregada" ? (o.recibio ? "Recibió " + esc(o.recibio) : "Entregada") + (o.sinFoto ? " · sin foto" : "") : "No se entregó: " + esc(o.motivo)}</div></div></li>`).join("")}</ol></section>` : '<p class="nada">Aquí salen las entregas que vayas terminando.</p>'); };
-  const pantAyuda = () => `<section class="card"><h1>Tu día, paso a paso</h1><ol class="pasos"><li>Al recibir el carro, toma la foto de las millas.</li><li>Cada salida es aparte: lleva solo las flores de esa salida y sal a la hora que marca.</li><li>Al terminar cada salida, vuelve al taller y ayuda hasta la próxima.</li><li>Avísale al cliente por WhatsApp: el mensaje ya sale escrito.</li><li>Toca <b>Iniciar delivery</b>: se abre Google Maps con la dirección.</li><li>Entrega, toma la foto y toca <b>Ya entregué</b>.</li><li>Manda la foto al grupo antes de seguir.</li><li>Al terminar, toma otra vez la foto de las millas.</li></ol></section><section class="card"><h2>Al entregar</h2><ol class="pasos">${R.instrucciones.map((x) => `<li>${esc(x)}</li>`).join("")}</ol></section><section class="card"><h2>Si hay un problema con una orden de Gaby Flowers</h2>${contactos("gaby", "Hola, tengo un problema con una entrega de Gaby Flowers: ")}</section><section class="card"><h2>Si es de ABBA Roses</h2>${contactos("abba", "Hola, tengo un problema con una entrega de ABBA Roses: ")}</section><section class="card"><p class="mut">Tu turno es de ${hora(R.horario[0])} a ${hora(R.horario[1])}. Si te quedas sin señal, sigue normal: todo se guarda y sube solo.</p><button class="btn" type="button" data-a="salir">Salir de la cuenta</button></section>`;
+  const pantAyuda = () => `<section class="card"><h1>Tu día, paso a paso</h1><ol class="pasos"><li>Al recibir el carro, toma la foto de las millas.</li><li>Cada salida es aparte: lleva solo las flores de esa salida y sal a la hora que marca.</li><li>Al terminar cada salida, vuelve al taller y ayuda hasta la próxima.</li><li>Avísale al cliente por WhatsApp: el mensaje ya sale escrito.</li><li>Toca <b>Iniciar delivery</b>: se abre Google Maps con la dirección.</li><li>Si la orden debe dinero, al llegar manda la foto del ramo y espera que te aprueben el pago.</li><li>Entrega, toma la foto y toca <b>Ya entregué</b>.</li><li>Manda la foto al grupo antes de seguir.</li><li>Al terminar, toma otra vez la foto de las millas.</li></ol></section><section class="card"><h2>Al entregar</h2><ol class="pasos">${R.instrucciones.map((x) => `<li>${esc(x)}</li>`).join("")}</ol></section><section class="card"><h2>Si hay un problema con una orden de Gaby Flowers</h2>${contactos("gaby", "Hola, tengo un problema con una entrega de Gaby Flowers: ")}</section><section class="card"><h2>Si es de ABBA Roses</h2>${contactos("abba", "Hola, tengo un problema con una entrega de ABBA Roses: ")}</section><section class="card"><p class="mut">Tu turno es de ${hora(R.horario[0])} a ${hora(R.horario[1])}. Si te quedas sin señal, sigue normal: todo se guarda y sube solo.</p><button class="btn" type="button" data-a="salir">Salir de la cuenta</button></section>`;
 
   function pintar() {
     if (!token) return entrar(R ? "Entra otra vez para seguir." : "");
@@ -218,7 +249,7 @@
     $("cab").hidden = false; $("nav").hidden = !!pant; senal();
     $("cabT").textContent = R.nombre ? "Hola, " + R.nombre : "Entregas"; $("cabS").textContent = fecha(R.hoy);
     document.querySelectorAll("#nav button").forEach((b) => (b.dataset.ir === tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
-    app.innerHTML = (R.plan.aviso ? `<p class="nota mal">${esc(R.plan.aviso)}</p>` : "") + (pant ? ({ entregar: pantEntregar, fallo: pantFallo, problema: pantProblema, gasolina: pantGasolina })[pant.tipo]() : tab === "manana" ? `<section><h1>Mañana</h1>${R.manana.viajes.length ? R.manana.viajes.map(ruta).join("") : '<p class="nada">Todavía no hay entregas para mañana.</p>'}</section>` + sinUbicar(R.manana) : tab === "hechas" ? pantHechas() : tab === "ayuda" ? pantAyuda() : resumen() + pantHoy() + pideAvisos() + (R.turno && !R.turno.fin && !tablero ? gasolina() : ""))
+    app.innerHTML = (R.plan.aviso ? `<p class="nota mal">${esc(R.plan.aviso)}</p>` : "") + (pant ? ({ entregar: pantEntregar, fallo: pantFallo, problema: pantProblema, gasolina: pantGasolina })[pant.tipo]() : tab === "manana" ? `<section><h1>Mañana</h1>${R.manana.viajes.length ? R.manana.viajes.map(ruta).join("") : '<p class="nada">Todavía no hay entregas para mañana.</p>'}</section>` + sinUbicar(R.manana) : tab === "hechas" ? pantHechas() : tab === "ayuda" ? pantAyuda() : resumen() + (R.activa || tablero ? "" : cash()) + pantHoy() + (R.activa && !tablero ? cash() : "") + pideAvisos() + (R.turno && !R.turno.fin && !tablero ? gasolina() : ""))
       + (R.google ? "" : '<footer>Distancias: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">reportar error del mapa</a></footer>');
     ponerFotos();
   }
@@ -235,12 +266,13 @@
     } catch (e) { t.err = e.message; t.confirmar = e.code === "confirmar"; if (["ya", "no"].includes(e.code)) { tablero = null; await traer(); } pintar(); }
   }
   async function terminar(sinFoto) {
-    const o = pant.o; pant.recibio = $("recibio").value.trim(); if ($("metodo")) pant.metodo = $("metodo").value;
+    const o = pant.o; pant.recibio = $("recibio").value.trim(); if ($("cobro")) pant.cobro = $("cobro").value.trim();
+    const debe = o.saldo > 0, enCash = debe && o.pago && o.pago.resp === "cash", cobro = enCash ? Number(pant.cobro.replace(/[$,\s]/g, "")) : 0;
     const falla = (m) => ($("enErr").textContent = m);
     if (!pant.fotos.length && !sinFoto) return falla("Falta la foto del ramo entregado.");
     if (!pant.recibio) return falla("Escribe quién lo recibió.");
-    if (o.saldo > 0 && !pant.metodo) return falla("Escoge cómo pagó.");
-    await hacer([...pant.fotos.map((b) => ({ ruta: "/foto?orden=" + encodeURIComponent(o.id), foto: b, orden: o.id })), { ruta: "/parada/entregada", cuerpo: { id: o.id, recibio: pant.recibio, metodo: pant.metodo || "", cobro: ["Efectivo", "Zelle", "Tarjeta"].includes(pant.metodo) ? o.saldo : 0, sinFoto: pant.fotos.length ? "" : "No pudo tomar foto" } }]);
+    if (enCash && !(cobro > 0 && cobro < 1e4)) return falla("Escribe cuánto cash recibiste.");
+    await hacer([...pant.fotos.map((b) => ({ ruta: "/foto?orden=" + encodeURIComponent(o.id), foto: b, orden: o.id })), { ruta: "/parada/entregada", cuerpo: { id: o.id, recibio: pant.recibio, metodo: enCash ? "Efectivo" : debe ? "Ya había pagado" : "", cobro, sinFoto: pant.fotos.length ? "" : "No pudo tomar foto" } }]);
     pant = null; sel = null; tab = "hoy"; avisar("Entrega guardada. Ahora manda la foto al grupo."); pintar(); scrollTo(0, 0);
   }
   async function fallo(m) { if (!m) return; await hacer([{ ruta: "/parada/fallo", cuerpo: { id: pant.o.id, motivo: m } }]); pant = null; sel = null; avisar("Guardado. La oficina ya lo puede ver."); pintar(); scrollTo(0, 0); }
@@ -261,6 +293,9 @@
     else if (d.avisado) { avisados = { ...Object.fromEntries(Object.entries(avisados).filter(([, t]) => Date.now() - t < 2 * 864e5)), [d.avisado]: Date.now() }; p("avisados", JSON.stringify(avisados)); setTimeout(pintar, 400); } // el enlace abre WhatsApp
     else if (d.gas) { setTimeout(() => { pant = null; pintar(); }, 300); await hacer([{ ruta: "/gasolina", cuerpo: { cuando: d.gas } }]); avisar("Listo, quedó pedida."); }
     else if (d.a === "avisos") { b.disabled = true; await avisos(true); pintar(); }
+    else if (d.a === "mandarPago") mandarPago(d.id);
+    else if (d.resp) { await hacer([{ ruta: "/parada/pagoresp", cuerpo: { id: d.id, resp: d.resp } }]); pintar(); }
+    else if (d.a === "cash") { await hacer([{ ruta: "/cash", cuerpo: { ids: R.cash.map((x) => x.id) } }]); avisar("Listo, quedó anotado."); pintar(); }
     else if (d.a === "gasolina") { pant = { tipo: "gasolina" }; pintar(); scrollTo(0, 0); }
     else if (d.a === "problema") { pant = { tipo: "problema", o: buscar(d.id) }; pintar(); scrollTo(0, 0); }
     else if (d.sel) { sel = d.sel; pintar(); scrollTo(0, 0); }
@@ -271,7 +306,7 @@
     else if (d.a === "millas") cerrarMillas(); else if (d.a === "millasSi") cerrarMillas(true);
     else if (d.a === "cerrar") { tablero = { cual: "fin", n: "" }; pintar(); scrollTo(0, 0); }
     else if (d.a === "noCerrar") { tablero = null; pintar(); }
-    else if (d.a === "entregar") { pant = { tipo: "entregar", o: buscar(d.id), fotos: [], recibio: "", metodo: "" }; pant.recibio = pant.o.recibe || ""; pintar(); scrollTo(0, 0); }
+    else if (d.a === "entregar") { pant = { tipo: "entregar", o: buscar(d.id), fotos: [], recibio: "", cobro: "" }; pant.recibio = pant.o.recibe || ""; pintar(); scrollTo(0, 0); }
     else if (d.a === "fallo") { pant = { tipo: "fallo", o: buscar(d.id) }; pintar(); scrollTo(0, 0); }
     else if (d.a === "volver") { pant = null; pintar(); }
     else if (d.a === "listo") terminar(); else if (d.a === "sinFoto") terminar(true);
@@ -284,7 +319,8 @@
     if (i.dataset.carga) { cargado[i.dataset.carga] = i.checked; const v = R.plan.viajes[0]; app.querySelector('[data-a="empezar"]').disabled = !v.paradas.every((o) => cargado[o.id]); return; }
     if (i.type !== "file" || !i.files[0]) return;
     let b; try { b = await achicar(i.files[0]); } catch (x) { return avisar("Esa foto no se pudo leer. Toma otra.", true); }
-    if (i.id === "fEnt") { pant.recibio = $("recibio").value; if ($("metodo")) pant.metodo = $("metodo").value; pant.fotos.push(b); return pintar(); }
+    if (i.id === "fEnt") { pant.recibio = $("recibio").value; if ($("cobro")) pant.cobro = $("cobro").value; pant.fotos.push(b); return pintar(); }
+    if (i.id === "fPago") { const o = R.activa.paradas.map(conCola).find((x) => x.estado === "en_camino"); if (!o) return; fotoPago.set(o.id, b); await hacer([{ ruta: "/foto?tipo=pago&orden=" + encodeURIComponent(o.id), foto: b, orden: o.id, pago: 1 }, { ruta: "/parada/pago", cuerpo: { id: o.id } }]); return pintar(); }
     const t = tablero; Object.assign(t, { url: urlDe(b), leyendo: true, foto: null, leido: null, err: "", confirmar: false }); pintar();
     try { const r = await api("/millas/leer", b, true); Object.assign(t, { foto: r.foto, leido: r.leido, n: r.leido || "" }); } catch (x) { t.err = x.message; t.url = null; }
     t.leyendo = false; if (tablero === t) pintar();
@@ -293,6 +329,7 @@
   addEventListener("online", subir);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { subir(); traer(); } });
   setInterval(() => { if (document.hidden) return; if (cola.length) subir(); else traer(); }, 45000);
+  setInterval(() => { if (!document.hidden && !cola.length && !pant && esperando()) traer(); }, 10000);
 
   (async () => { try { cola = await tienda("readonly", (s) => s.getAll()); } catch (e) {} pintar(); if (token) { await traer(); subir(); await avisos(); if (R && !pant && !tablero) pintar(); } })();
 })();

@@ -32,7 +32,7 @@ ol.par li{display:grid;grid-template-columns:36px 1fr;gap:12px;padding:12px 0;bo
 a.dir{display:block;background:var(--oro2);border-radius:15px;padding:14px 16px;color:var(--ink);text-decoration:none;font-weight:700;font-size:1.2rem}
 a.dir small{display:block;font-weight:600;color:#5E4A12;font-size:.92rem;margin-top:4px}
 .cobrar{background:var(--mal2);color:var(--mal);border-radius:15px;padding:14px 16px;font-weight:700;font-size:1.2rem}
-.nota{background:var(--oro2);color:#5E4A12;border-radius:15px;padding:12px 16px;font-size:1rem}.nota.mal{background:var(--mal2);color:var(--mal)}
+.nota{background:var(--oro2);color:#5E4A12;border-radius:15px;padding:12px 16px;font-size:1rem}.nota.bien{background:var(--ok2,#E3F1E6);color:var(--ok,#1E5B33)}.nota.mal{background:var(--mal2);color:var(--mal)}
 label{display:grid;gap:6px;font-weight:600;font-size:1rem}
 input[type=text],input[type=password],input[type=tel],select{width:100%;min-height:58px;border:1.5px solid #B9AE93;border-radius:14px;padding:10px 14px;font:600 1.15rem Figtree,sans-serif;background:#fff;color:var(--ink)}
 input.millas{font:700 2.5rem "Bricolage Grotesque",sans-serif;text-align:center;min-height:84px;font-variant-numeric:tabular-nums}
