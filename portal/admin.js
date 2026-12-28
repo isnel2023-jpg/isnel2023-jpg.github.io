@@ -25,6 +25,30 @@
       <p class="muted" style="margin:0;font-size:.85rem">Vendido = órdenes nuevas + extras − ajustes, sin canceladas. La semana va de lunes a domingo. Toda empresa nueva aparece aquí sola.</p></section>`;
     const b = document.getElementById("vRef"); if (b) b.onclick = () => { b.disabled = true; paintVentas(); };
   }
+  // ---------- pago de los colaboradores del mes, sumando todos sus portales ----------
+  let pagosMes = null;
+  async function paintPagos() {
+    const el = document.getElementById("aPagos"); if (!el) return;
+    let r; try { r = await api("/admin/pagos" + (pagosMes ? "?mes=" + pagosMes : "")); } catch (e) { el.innerHTML = `<section class="panel"><p class="errmsg">No se pudo calcular el pago: ${esc(e.message)}</p></section>`; return; }
+    const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+    const mesN = (k) => MESES[+k.slice(5, 7) - 1] + " " + k.slice(0, 4);
+    const shift = (k, d) => { const [y, m] = k.split("-").map(Number), t = new Date(Date.UTC(y, m - 1 + d, 1)); return t.toISOString().slice(0, 7); };
+    const row = (p) => `<tr><td><b>${esc(p.name)}</b><small class="muted" style="display:block">Vendió ${money(p.vendido)} en el mes</small></td>
+      <td>${p.portales.map((x) => `<div>${esc(x.portal)}: <b>${money(x.comm)}</b> <small class="muted">(${x.closed} pagadas${x.pend ? ` · ${money(x.pendComm)} por cobrar` : ""})</small></div>`).join("")}</td>
+      <td class="r">${money(p.base)}</td><td class="r"><b>${money(p.total)}</b></td>
+      <td class="r">${p.bono ? `<b>${money(p.bono)}</b><small class="muted" style="display:block">${esc(p.bonoLabel)}</small>` : `$0${p.next ? `<small class="muted" style="display:block">faltan ${money(p.next.at - p.vendido)}</small>` : ""}`}</td>
+      <td class="r" style="background:var(--accent-soft)"><b>${money(p.totalConBono)}</b></td></tr>`;
+    el.innerHTML = `<section class="panel"><div class="panel-h"><h2>Pago de los colaboradores · ${mesN(r.month)}</h2><span class="muted">
+        <button class="btn sm ghost" type="button" data-pm="${shift(r.month, -1)}">← ${MESES[+shift(r.month, -1).slice(5, 7) - 1]}</button>
+        ${pagosMes ? `<button class="btn sm ghost" type="button" data-pm="">Mes actual</button>` : ""}
+        <button class="btn sm ghost" type="button" data-pm="${r.month}">Actualizar</button></span></div>
+      <div class="kv">${r.personas.map((p) => `<div class="stat hl"><span class="lbl">${esc(p.name)}</span><b>${money(p.totalConBono)}</b><span class="muted">${money(p.total)} sueldo + comisiones${p.bono ? " + " + money(p.bono) + " de bono" : ""}</span></div>`).join("")}
+        <div class="stat"><span class="lbl">Total a pagar</span><b>${money(r.total)}</b><span class="muted">entre todos</span></div></div>
+      <div class="scroll"><table class="t"><thead><tr><th>Colaborador</th><th>Comisión (2%) por empresa</th><th class="r">Sueldo base</th><th class="r">Sueldo + comisiones</th><th class="r">Bono meta del mes</th><th class="r">Total a pagar</th></tr></thead>
+      <tbody>${r.personas.map(row).join("")}</tbody></table></div>
+      <p class="muted" style="margin:0;font-size:.85rem">"Sueldo + comisiones" es lo mismo que cada uno ve en su resumen. La comisión se gana cuando la orden queda pagada completa; lo "por cobrar" entra el mes en que paguen. El bono sale de su meta individual (todo lo que vendió en sus portales).</p></section>`;
+    el.querySelectorAll("[data-pm]").forEach((b) => b.onclick = () => { b.disabled = true; pagosMes = b.dataset.pm || null; paintPagos(); });
+  }
   // ---------- SMS: celulares de EE. UU. (uno por empresa) y bandeja de todas las empresas ----------
   async function paintSms() {
     const el = document.getElementById("aSms"); if (!el) return;
@@ -139,6 +163,7 @@
     body.innerHTML = `
     <div id="aVentas">${(setTimeout(paintVentas, 0), '<section class="panel"><div class="empty">Cargando ventas…</div></section>')}</div>
     <div id="aEntregas">${(setTimeout(() => { const el = document.getElementById("aEntregas"); if (el && window.LionEntregas) LionEntregas.admin(el); }, 0), "")}</div>
+    <div id="aPagos">${(setTimeout(paintPagos, 0), "")}</div>
     <div id="aSms">${(setTimeout(paintSms, 0), "")}</div>
     <section class="panel"><div class="panel-h"><h2>Empresas y colaboradores</h2><button class="btn sm pri" type="button" data-newp>+ Nueva empresa</button></div>
       <p class="muted" style="margin:0">Cada empresa tiene su portal. Sus colaboradores comparten los leads y las órdenes; cada uno entra con su propia contraseña y tiene sus propias metas, turno y comisión.</p>
