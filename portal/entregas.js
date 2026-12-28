@@ -172,7 +172,7 @@
         const r = await api("/sync", { w: Lion.viewing || undefined, ids });
         for (const x of r.entregadas) if (Lion.marcarEntregada) await Lion.marcarEntregada(x.id, x.dia, "Entregada por el repartidor a las " + horaT(x.t) + (x.recibio ? " · recibió " + x.recibio : "") + (x.cobro ? ` · cobró ${money(x.cobro)} (${x.metodo})` : x.metodo ? " · pago: " + x.metodo : ""));
         await cargar();
-      } catch (e) {} finally { ocupado = false; }
+      } catch (e) { if (!A) setTimeout(sincronizar, 6000); } finally { ocupado = false; } // si falla al abrir, no espera el minuto
     };
     caja.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) accionAgenda(b, cargar, pintar); });
     caja.addEventListener("submit", async (e) => { e.preventDefault(); consulta = await consultar(e.target); });
@@ -180,7 +180,9 @@
       ids = s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((x) => !x.delivered && x.status !== "cancelada" && /^(gaby flowers|abba roses)$/i.test(x.brand || "")).sort((a, b) => String(b.deliveryDay || "").localeCompare(String(a.deliveryDay || ""))).slice(0, 300).map((x) => x.id);
       clearTimeout(t); t = setTimeout(sincronizar, 1500);
     }, () => {});
+    if (Lion.token) cargar().catch(() => {}); // el calendario sale enseguida, sin esperar a que bajen las órdenes
     setInterval(sincronizar, 60000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) sincronizar(); }); // si la página abrió en otra pestaña, el calendario sale al volver
     setInterval(calendario, 500);
     // “Subir orden” de Gaby: si lleva delivery, van la dirección y las millas exactas. Sin eso no se guarda.
     document.addEventListener("submit", (e) => {
