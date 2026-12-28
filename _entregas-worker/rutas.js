@@ -62,8 +62,16 @@ export function leerEntrega(s) {
 }
 
 // ---------------------------------------------------------------- rutas
-// paradas: [{id, p (punto), abre, cierra, sinHora, marca}] en minutos; D(a,b) → {mi, min}
-// cfg: {servicio, colchon, maxParadas, inicio (primer minuto en que el carro puede salir), pGaby}
+// paradas: [{id, p (punto), abre, desde (hora pedida), cierra, sinHora, marca}] en minutos; D(a,b) → {mi, min}
+// Dos entregas salen juntas solo si las pidieron a horas parecidas y van para el mismo lado. Si no, el repartidor
+// entrega, vuelve al taller a ayudar y sale otra vez: esa espera es trabajo, no tiempo perdido.
+function estorbo(x, y, D, cfg) {
+  if (!x.sinHora && !y.sinHora && Math.max(x.desde, y.desde) - Math.min(x.cierra, y.cierra) > cfg.juntar) return 1e4;
+  const a = D(0, x.p).mi, b = D(0, y.p).mi, c = D(x.p, y.p).mi;
+  if (c <= cfg.cerca || (a * a + b * b - c * c) / (2 * a * b || 1) >= 0.77) return 0; // cerca, o a menos de unos 40° una de la otra vistas desde el taller
+  return 30; // otra zona: solo si por separado alguna llegaría tarde
+}
+// cfg: {juntar (minutos entre horas pedidas), cerca (millas), servicio, colchon, maxParadas, inicio (primer minuto en que el carro puede salir), pGaby}
 export function simular(viajes, D, cfg) {
   let libre = cfg.inicio, costo = 0;
   const orden = viajes.filter((v) => v.length).map((v) => {
@@ -79,8 +87,10 @@ export function simular(viajes, D, cfg) {
   orden.sort((a, b) => (a.tope === null ? cfg.inicio : a.tope) - (b.tope === null ? cfg.inicio : b.tope));
   const out = [];
   for (const o of orden) {
-    const sale = Math.max(libre, o.tope === null ? libre : o.tope);
-    let t = sale + o.t0, mi = o.mi0, prev = o.ini.length ? cfg.pGaby : 0;
+    let mi = o.mi0, prev = o.ini.length ? cfg.pGaby : 0;
+    const x0 = o.v[0], antes = x0.sinHora ? 0 : x0.abre - o.t0 - D(prev, x0.p).min; // si llegaría antes de tiempo, espera en el taller y no en la calle
+    const sale = Math.max(libre, o.tope === null ? libre : o.tope, antes);
+    let t = sale + o.t0;
     const paradas = [];
     for (const x of o.v) {
       const d = D(prev, x.p); t += d.min; mi += d.mi;
@@ -91,6 +101,7 @@ export function simular(viajes, D, cfg) {
     }
     const r = D(prev, 0); t += r.min; mi += r.mi; libre = t; costo += mi;
     if (o.v.length > cfg.maxParadas) costo += 1e4;
+    for (let i = 0; i < o.v.length; i++) for (let k = i + 1; k < o.v.length; k++) costo += estorbo(o.v[i], o.v[k], D, cfg);
     out.push({ sale: Math.floor(sale), regresa: Math.round(t), millas: Math.round(mi * 10) / 10, recogeGaby: o.ini.length > 0, paradas });
   }
   return { costo, viajes: out };

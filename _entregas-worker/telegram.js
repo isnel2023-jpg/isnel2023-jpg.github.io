@@ -24,13 +24,28 @@ export const telegram = {
     if (!j.ok) { const e = new Error(`telegram ${metodo}: ${j.description || r.status}`); e.codigo = r.status; throw e; }
     return j.result;
   },
+  // Un botón lleva un dato (tope de Telegram: 64 bytes) o un enlace
+  teclas(botones) {
+    const link = (x) => x.startsWith("https://"), b = (botones || []).filter((f) => f.every((x) => link(x[1]) || new TextEncoder().encode(x[1]).length <= 64));
+    return b.length ? { reply_markup: { inline_keyboard: b.map((f) => f.map(([text, v]) => (link(v) ? { text, url: v } : { text, callback_data: v }))) } } : {};
+  },
   async decir(chat, texto, botones) {
-    const b = (botones || []).filter((f) => f.every((x) => new TextEncoder().encode(x[1]).length <= 64)); // tope de Telegram
-    try { await this.llamar("sendMessage", { chat_id: chat, text: texto.slice(0, 4000), parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...(b.length ? { reply_markup: { inline_keyboard: b.map((f) => f.map(([text, callback_data]) => ({ text, callback_data }))) } } : {}) }); }
+    try { await this.llamar("sendMessage", { chat_id: chat, text: texto.slice(0, 4000), parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...this.teclas(botones) }); }
     catch (e) { console.warn(e.message); if (e.codigo === 403) this.quitarChat(chat); } // bloqueó el bot
   },
   // marca: a quién le toca ("gaby", "abba" o null = solo quien ve todo)
   async publicar(marca, texto, botones) { for (const c of this.bot()?.chats || []) if (c.rol === "todo" || c.rol === marca) await this.decir(c.id, texto, botones); },
+  // Igual que publicar, con una foto guardada. Si la foto no sale, el mensaje llega sin ella.
+  async publicarFoto(marca, foto, texto, botones) {
+    const r = this.sql.exec("SELECT datos FROM fotos WHERE id=?", foto).toArray()[0], t = this.teclas(botones);
+    for (const c of this.bot()?.chats || []) if (c.rol === "todo" || c.rol === marca) {
+      try {
+        if (!r) throw new Error("sin foto");
+        const f = new FormData(); f.set("chat_id", String(c.id)); f.set("caption", texto.slice(0, 1000)); f.set("parse_mode", "HTML"); if (t.reply_markup) f.set("reply_markup", JSON.stringify(t.reply_markup)); f.set("photo", new Blob([r.datos], { type: "image/jpeg" }), "ramo.jpg");
+        const j = await (await fetch(`${API}/bot${this.bot().token}/sendPhoto`, { method: "POST", body: f, signal: AbortSignal.timeout(20000) })).json(); if (!j.ok) throw new Error(j.description);
+      } catch (e) { console.warn("foto a Telegram:", e.message); await this.decir(c.id, texto, botones); }
+    }
+  },
   alFondo(f) { if (this.bot()) this.ctx.waitUntil(Promise.resolve().then(f).catch((e) => console.warn("telegram:", e.message))); },
   quitarChat(id) { const t = this.bot(); if (t) { t.chats = t.chats.filter((c) => String(c.id) !== String(id)); this.poner("tg", t); } },
 
@@ -157,6 +172,12 @@ marca: "gaby" for Gaby Flowers, "abba" for ABBA Roses (also written Ava or Abba)
       try { this.cambiarHora({ rol: "admin", nombre: "Telegram: " + c.nombre }, { id: k, hora: h12(min) }); } catch (e) { return cerrar(e.status ? e.message : "No se pudo."); }
       await cerrar("Hora cambiada"); await soltar();
       return this.publicar(o.src.marca, `🕒 #${h(o.src.no)} de ${EMP[o.src.marca]} pasó a las ${h12(min)}.\n${await this.recomendar(k)}\n\nAvísale al cliente la hora nueva.`);
+    }
+    if (que === "pg") {
+      const o = this.orden(k); if (!o || (c.rol !== "todo" && c.rol !== o.src.marca)) return cerrar("Esa orden ya no está.");
+      if (o.pago?.resp) { await cerrar(`Ya respondieron: ${o.pago.resp === "cash" ? "recibe cash" : "ya pagó"}.`); return soltar(); }
+      try { this.responderPago(k, v, c.nombre || "Telegram"); } catch (e) { await cerrar(e.status ? e.message : "No se pudo."); return soltar(); }
+      await cerrar(v === "cash" ? "Listo, le avisé que reciba cash" : "Listo, le avisé que entregue"); return soltar();
     }
     const b = this.leer("tgb:" + id); if (!b || b.k !== k || Date.now() - b.t > 864e5) { await cerrar("Eso ya venció. Escríbelo otra vez."); return soltar(); }
     if (que === "no") { this.sql.exec("DELETE FROM kv WHERE k=?", "tgb:" + id); await cerrar("Cancelado"); return soltar(); }

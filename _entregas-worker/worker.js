@@ -16,13 +16,13 @@ const EMPRESAS = ["gaby-flowers", "abba-roses"];
 const NOMBRE = { gaby: "Gaby Flowers", abba: "ABBA Roses" };
 const AJUSTES = {
   nombre: "", base: "", gabyRecogida: "", tarifa: 1, modo: "ida", inicio: 480, fin: 1020,
-  temprano: 60, servicio: 8, colchon: 10, trafico: 1.25, maxParadas: 6, cerca: 5, mover: 180,
-  grupos: { gaby: "", abba: "", general: "" }, contactos: { gaby: [], abba: [] }, gasolina: 25, gasTel: "", zelle: "",
+  temprano: 60, servicio: 8, colchon: 10, trafico: 1.25, maxParadas: 6, cerca: 5, juntar: 60, mover: 180,
+  grupos: { gaby: "", abba: "", general: "" }, contactos: { gaby: [], abba: [] }, gasolina: 25, gasTel: "", zelle: "", cashA: "",
   instrucciones: [
     "Revisa que el número de orden del ramo sea el mismo que sale aquí.",
     "Al llegar, llama o escríbele a la persona que recibe.",
     "Entrega las flores en la mano, con su tarjeta. No las dejes al sol ni en el carro.",
-    "Si dice COBRAR, recibe el dinero antes de entregar.",
+    "Si la orden debe dinero, no la entregues hasta que te aprueben el pago.",
     "Tómale una foto al ramo entregado.",
     "Antes de seguir, manda la foto al grupo que corresponde.",
   ],
@@ -139,9 +139,10 @@ export class Entregas extends DurableObject {
       if (req.method === "GET" && u.pathname.startsWith("/foto/")) { if (yo.rol === "vendedor") throw new Fallo(403, "forbidden", "No tienes permiso."); return this.verFoto(u.pathname.slice(6)); }
       const rep = { "GET /ruta": () => this.verRuta(), "POST /millas/leer": () => this.leerMillas(req), "POST /turno/inicio": async () => this.turnoInicio(await cuerpo()), "POST /turno/fin": async () => this.turnoFin(await cuerpo()),
         "POST /viaje/empezar": async () => this.empezarViaje(await cuerpo()), "POST /parada/iniciar": async () => this.iniciar(await cuerpo()), "POST /parada/entregada": async () => this.entregada(await cuerpo()), "POST /parada/fallo": async () => this.noEntregada(await cuerpo()),
-        "POST /foto": () => this.subirFoto(req, u.searchParams), "POST /foto/compartida": async () => this.compartida(await cuerpo()), "GET /avisos/llave": async () => ({ llave: (await this.llavesAviso()).publica }), "POST /avisos/alta": async () => this.altaAviso(await cuerpo()), "POST /avisos/baja": async () => this.bajaAviso(await cuerpo()), "POST /gasolina": async () => this.pedirGasolina(await cuerpo()) };
+        "POST /foto": () => this.subirFoto(req, u.searchParams), "POST /foto/compartida": async () => this.compartida(await cuerpo()), "GET /avisos/llave": async () => ({ llave: (await this.llavesAviso()).publica }), "POST /avisos/alta": async () => this.altaAviso(await cuerpo()), "POST /avisos/baja": async () => this.bajaAviso(await cuerpo()), "POST /gasolina": async () => this.pedirGasolina(await cuerpo()),
+        "POST /parada/pago": async () => this.preguntarPago(await cuerpo()), "POST /parada/pagoresp": async () => { const b = await cuerpo(); return this.responderPago(b.id, b.resp, "", this.cuando(b)); }, "POST /cash": async () => this.cashDado(await cuerpo()) };
       const ven = { "POST /sync": async () => this.sync(yo, await cuerpo()), "GET /agenda": () => this.agenda(yo), "POST /agenda/consulta": async () => this.consulta(await cuerpo()), "POST /agenda/cambio": async () => this.cambioOrden(yo, await cuerpo()), "POST /agenda/hora": async () => this.cambiarHora(yo, await cuerpo()) };
-      const adm = { "GET /admin": () => this.admin(u.searchParams.get("dia")), "POST /admin/ajustes": async () => this.guardarAjustes(await cuerpo()), "POST /admin/orden": async () => this.adminOrden(await cuerpo()), "POST /admin/pagado": async () => this.pagado(await cuerpo()), "POST /admin/turno": async () => this.adminTurno(await cuerpo()), "POST /admin/gasolina": async () => this.adminGasolina(await cuerpo()), "POST /admin/visto": async () => { const b = await cuerpo(); this.poner("novedades", this.leer("novedades", []).map((x) => (x.k === b.k ? { ...x, visto: Date.now() } : x))); return { ok: true }; }, "POST /admin/telegram": async () => this.adminTg(await cuerpo(), u.origin, Fallo) };
+      const adm = { "GET /admin": () => this.admin(u.searchParams.get("dia")), "POST /admin/ajustes": async () => this.guardarAjustes(await cuerpo()), "POST /admin/orden": async () => this.adminOrden(await cuerpo()), "POST /admin/pagado": async () => this.pagado(await cuerpo()), "POST /admin/turno": async () => this.adminTurno(await cuerpo()), "POST /admin/gasolina": async () => this.adminGasolina(await cuerpo()), "POST /admin/pago": async () => { const b = await cuerpo(); return this.responderPago(b.id, b.resp, yo.nombre || "Admin"); }, "POST /admin/cash": async () => this.cashDado(await cuerpo()), "POST /admin/visto": async () => { const b = await cuerpo(); this.poner("novedades", this.leer("novedades", []).map((x) => (x.k === b.k ? { ...x, visto: Date.now() } : x))); return { ok: true }; }, "POST /admin/telegram": async () => this.adminTg(await cuerpo(), u.origin, Fallo) };
       const f = (yo.rol === "repartidor" && rep[ruta]) || (yo.rol !== "repartidor" && ven[ruta]) || (yo.rol === "admin" && adm[ruta]);
       if (!f) throw rep[ruta] || ven[ruta] || adm[ruta] ? new Fallo(403, "forbidden", "No tienes permiso.") : new Fallo(404, "not_found", "No existe.");
       return Response.json(await f());
@@ -302,7 +303,7 @@ export class Entregas extends DurableObject {
   parada(o, a) {
     const e = this.ef(o), g = this.punto(e.direccion), h = leerHora(e.hora);
     if (!g || g.no) return null;
-    return { id: o.id, marca: o.src.marca, xy: g.p, sinHora: !h, abre: h ? (h[1] > h[0] ? h[0] : h[0] - a.temprano) : a.inicio, cierra: h ? h[1] : a.fin };
+    return { id: o.id, marca: o.src.marca, xy: g.p, sinHora: !h, abre: h ? (h[1] > h[0] ? h[0] : h[0] - a.temprano) : a.inicio, desde: h ? h[0] : a.inicio, cierra: h ? h[1] : a.fin };
   }
   cuentas(paradas, a, inicio) { // prepara la función de distancias para armarRutas
     this.trafico = a.trafico;
@@ -310,7 +311,7 @@ export class Entregas extends DurableObject {
     const pts = [base && !base.no ? base.p : null, gaby && !gaby.no ? gaby.p : null];
     paradas.forEach((x) => { x.p = pts.push(x.xy) - 1; });
     const memo = {};
-    return { pts, D: (i, k) => (memo[i + "_" + k] ||= this.tramo(pts[i], pts[k])), cfg: { servicio: a.servicio, colchon: a.colchon, maxParadas: a.maxParadas, inicio, pGaby: pts[1] ? 1 : 0 } };
+    return { pts, D: (i, k) => (memo[i + "_" + k] ||= this.tramo(pts[i], pts[k])), cfg: { servicio: a.servicio, colchon: a.colchon, maxParadas: a.maxParadas, juntar: a.juntar, cerca: a.cerca, inicio, pGaby: pts[1] ? 1 : 0 } };
   }
   async plan(dia) {
     const a = this.ajustes(), act = this.activa(), enViaje = act && act.dia === dia ? act.ids : [];
@@ -334,7 +335,7 @@ export class Entregas extends DurableObject {
     const e = this.ef(o), g = this.punto(e.direccion) || {}, s = o.src;
     const fotos = this.sql.exec("SELECT id, compartida FROM fotos WHERE orden=? AND tipo='entrega' ORDER BY t", o.id).toArray();
     return { id: o.id, marca: s.marca, empresa: NOMBRE[s.marca], no: s.no, producto: s.producto, extras: s.extras, saldo: s.saldo, cliente: s.cliente, tel: e.recibeTel || (e.recibe ? "" : s.tel), telCliente: s.tel, ...e, zona: g.zona || "", zip: g.zip || this.zip(e.direccion), aprox: !!g.aprox,
-      millasOrden: o.ov?.millas || s.millas || 0, aMano: !!o.aMano, estado: o.estado, anulada: !this.viva(o), salio: o.salio || 0, fin: o.fin || 0, recibio: o.recibio || "", cobro: o.cobro || 0, metodo: o.metodo || "", motivo: o.motivo || "", sinFoto: o.sinFoto || "", fotos };
+      millasOrden: o.ov?.millas || s.millas || 0, aMano: !!o.aMano, estado: o.estado, anulada: !this.viva(o), salio: o.salio || 0, fin: o.fin || 0, recibio: o.recibio || "", cobro: o.cobro || 0, metodo: o.metodo || "", motivo: o.motivo || "", sinFoto: o.sinFoto || "", pago: o.pago || null, cash: o.cash || null, fotos };
   }
   conDetalle(plan) { return { ...plan, viajes: plan.viajes.map((v) => ({ ...v, paradas: v.paradas.map((x) => ({ ...this.detalle(x.id), ...x })) })), sin: plan.sin.map((x) => ({ ...this.detalle(x.id), ...x })) }; }
 
@@ -346,7 +347,7 @@ export class Entregas extends DurableObject {
     return { hoy: d, ahora: minuto(), nombre: a.nombre, horario: [a.inicio, a.fin], turno, previo, activa: act ? { ...act, paradas: act.ids.map((id) => ({ ...this.detalle(id), ...(act.plan || {})[id] })) } : null,
       plan: this.conDetalle(await this.plan(d)), manana: this.conDetalle(await this.plan(m)),
       hechas: this.ordenes(d, d).filter((o) => ["entregada", "fallida"].includes(o.estado) && !o.manual).sort((x, y) => (x.fin || 0) - (y.fin || 0)).map((o) => this.detalle(o.id)),
-      taller: a.base, recogida: a.gabyRecogida, grupos: a.grupos, instrucciones: a.instrucciones, contactos: a.contactos, gasolina: { monto: a.gasolina, tel: a.gasTel, zelle: a.zelle, ultima: this.gasolina().find((x) => !x.dada || x.dada > Date.now() - 12 * 36e5) || null }, google: !!a.googleKey };
+      taller: a.base, recogida: a.gabyRecogida, grupos: a.grupos, instrucciones: a.instrucciones, contactos: a.contactos, cashA: a.cashA, cash: this.cashPendiente(), gasolina: { monto: a.gasolina, tel: a.gasTel, zelle: a.zelle, ultima: this.gasolina().find((x) => !x.dada || x.dada > Date.now() - 12 * 36e5) || null }, google: !!a.googleKey };
   }
   async imagen(req) {
     const b = await req.arrayBuffer(), u = new Uint8Array(b);
@@ -357,7 +358,7 @@ export class Entregas extends DurableObject {
   meterFoto(tipo, orden, datos) {
     const id = rnd(12);
     this.sql.exec("INSERT INTO fotos(id,dia,tipo,orden,t,datos) VALUES(?,?,?,?,?,?)", id, hoy(), tipo, orden, Date.now(), datos);
-    this.sql.exec("DELETE FROM fotos WHERE (tipo='entrega' AND dia<?) OR dia<?", masDias(hoy(), -90), masDias(hoy(), -400));
+    this.sql.exec("DELETE FROM fotos WHERE (tipo!='millas' AND dia<?) OR dia<?", masDias(hoy(), -90), masDias(hoy(), -400));
     return id;
   }
   verFoto(id) {
@@ -445,7 +446,9 @@ export class Entregas extends DurableObject {
     const foto = this.sql.exec("SELECT 1 FROM fotos WHERE orden=? AND tipo='entrega'", o.id).toArray().length;
     if (!foto && !txt(b.sinFoto)) throw new Fallo(400, "foto", "Falta la foto de la entrega.");
     Object.assign(o, { estado: "entregada", fin: this.cuando(b), recibio: txt(b.recibio, 80), cobro: Math.max(0, r2(Number(b.cobro) || 0)), metodo: txt(b.metodo, 30), sinFoto: foto ? "" : txt(b.sinFoto), motivo: "" });
-    this.cobrar(o); this.guardar(o); this.alFondo(() => this.publicar(o.src.marca, `✅ Entregado #${lt(o.src.no)} de ${NOMBRE[o.src.marca]}${o.recibio ? ". Recibió " + lt(o.recibio) : ""}.${o.cobro ? ` Cobró $${o.cobro}.` : ""}${o.sinFoto ? " Sin foto: " + lt(o.sinFoto) + "." : ""}`)); return { ok: true };
+    const debia = o.src.saldo > 0, sinOk = debia && !o.pago?.resp, menos = debia && o.pago?.resp === "cash" && o.cobro < o.src.saldo;
+    if (o.metodo === "Efectivo" && o.cobro) o.cash = { monto: o.cobro, dado: 0 };
+    this.cobrar(o); this.guardar(o); this.alFondo(() => this.publicar(o.src.marca, `✅ Entregado #${lt(o.src.no)} de ${NOMBRE[o.src.marca]}${o.recibio ? ". Recibió " + lt(o.recibio) : ""}.${o.cobro ? ` Cobró $${o.cobro}${o.cash ? ` en cash${aj.cashA ? ", se lo entrega a " + lt(aj.cashA) : ""}` : ""}.` : ""}${menos ? ` ⚠️ Debía $${o.src.saldo}.` : ""}${sinOk ? ` ⚠️ Debía $${o.src.saldo} y nadie había aprobado el pago.` : ""}${o.sinFoto ? " Sin foto: " + lt(o.sinFoto) + "." : ""}`)); return { ok: true };
   }
   noEntregada(b) {
     const { o, en } = this.enActiva(b.id); if (o.estado === "fallida") return { ok: true };
@@ -456,8 +459,44 @@ export class Entregas extends DurableObject {
   async subirFoto(req, q) {
     const o = this.orden(q.get("orden")); if (!o) throw new Fallo(404, "not_found", "Esa entrega ya no está.");
     const datos = await this.imagen(req);
-    if (this.sql.exec("SELECT COUNT(*) n FROM fotos WHERE orden=?", o.id).one().n >= 8) throw new Fallo(409, "muchas", "Ya hay suficientes fotos de esta entrega.");
-    return { id: this.meterFoto("entrega", o.id, datos) };
+    const tipo = q.get("tipo") === "pago" ? "pago" : "entrega";
+    if (this.sql.exec("SELECT COUNT(*) n FROM fotos WHERE orden=? AND tipo=?", o.id, tipo).one().n >= 8) throw new Fallo(409, "muchas", "Ya hay suficientes fotos de esta entrega.");
+    return { id: this.meterFoto(tipo, o.id, datos) };
+  }
+
+  // ---------------------------------------------------------------- órdenes que deben dinero
+  // Al llegar, el repartidor manda la foto del ramo y pregunta por el pago. No entrega hasta que le respondan:
+  // desde Telegram, desde el panel, o por teléfono (y entonces lo marca él).
+  esperaPago(o) { return o.estado === "en_camino" && !o.anulada && o.saldo > 0 && !!o.pago?.t && !o.pago.resp; }
+  preguntarPago(b) {
+    const { o, en } = this.enActiva(b.id); if (!en || o.estado !== "en_camino") throw new Fallo(409, "no", "Esa entrega no está en la ruta que llevas.");
+    if (o.pago?.resp || !(o.src.saldo > 0)) return { ok: true };
+    const f = this.sql.exec("SELECT id FROM fotos WHERE orden=? AND tipo='pago' ORDER BY t DESC LIMIT 1", o.id).toArray()[0]; if (!f) throw new Fallo(400, "foto", "Falta la foto del ramo.");
+    o.pago = { t: this.cuando(b), foto: f.id, resp: "" }; this.guardar(o);
+    const c = o.src, wa = String(c.tel || "").replace(/\D/g, ""), cel = wa.length === 10 ? "1" + wa : wa;
+    const msj = `Hola${c.cliente ? " " + c.cliente.split(" ")[0] : ""} 🌹, te escribimos de ${NOMBRE[c.marca]}. El repartidor ya llegó con tu orden #${c.no}. Queda un saldo de $${c.saldo}. ¿Nos ayudas con la transferencia para poder entregarla?`;
+    this.alFondo(() => this.publicarFoto(c.marca, f.id, `💵 <b>El repartidor ya llegó con #${lt(c.no)} de ${NOMBRE[c.marca]}</b>\nLa orden debe <b>$${c.saldo}</b>. ${lt([c.cliente, c.tel].filter(Boolean).join(" · "))}\nNo la entrega hasta que le respondan.`,
+      [...(cel.length >= 11 ? [[["💬 Cobrarle al cliente", `https://wa.me/${cel}?text=${encodeURIComponent(msj)}`]]] : []), [["✅ Ya pagó", `pg:${o.id}:pagado`], ["💵 Que reciba cash", `pg:${o.id}:cash`]]]));
+    return { ok: true };
+  }
+  // quien vacío = le respondieron por teléfono y lo marcó el repartidor. Vale la primera respuesta.
+  responderPago(id, resp, quien, t = Date.now()) {
+    const o = this.orden(id); if (!o) throw new Fallo(404, "not_found", "Esa entrega ya no está.");
+    if (!["pagado", "cash"].includes(resp)) throw new Fallo(400, "invalid", "Escoge si ya pagó o si recibe cash.");
+    if (o.pago?.resp && !quien) return { ok: true };
+    if (o.estado !== "en_camino") throw new Fallo(409, "no", "Esa entrega ya se terminó.");
+    if (o.pago?.resp === resp) return { ok: true };
+    o.pago = { ...(o.pago || { t: 0, foto: "" }), resp, quien: txt(quien, 60), tResp: t }; this.guardar(o);
+    const que = resp === "pagado" ? "ya pagó, la puede entregar" : `recibe $${o.src.saldo} en cash y la entrega`;
+    this.alFondo(() => this.publicar(o.src.marca, `👍 #${lt(o.src.no)} de ${NOMBRE[o.src.marca]}: ${que}. ${quien ? "Respondió " + lt(quien) + "." : "Lo marcó el repartidor, dice que le respondieron."}`));
+    if (quien) this.ctx.waitUntil(this.avisar(resp === "pagado" ? "Ya pagó: entrega la orden" : `Recibe $${o.src.saldo} en cash`, resp === "pagado" ? `Orden #${o.src.no}. Ya la puedes entregar.` : `Orden #${o.src.no}. Recibe el dinero y luego entrégala.`, "pago").catch(() => {}));
+    return { ok: true };
+  }
+  cashPendiente() { return this.ordenes(masDias(hoy(), -60), masDias(hoy(), 1)).filter((o) => o.cash && !o.cash.dado).map((o) => ({ id: o.id, no: o.src.no, empresa: NOMBRE[o.src.marca], monto: o.cash.monto, dia: hoy(o.fin) })); }
+  cashDado(b) {
+    const ids = (Array.isArray(b.ids) ? b.ids : []).map(String), xs = this.cashPendiente().filter((x) => ids.includes(x.id)); if (!xs.length) return { ok: true };
+    for (const x of xs) { const o = this.orden(x.id); o.cash.dado = this.cuando(b); this.guardar(o); }
+    const a = this.ajustes().cashA; this.alFondo(() => this.publicar(null, `💵 ${a ? lt(a) + " recibió" : "Entregado en la oficina:"} $${r2(xs.reduce((s, x) => s + x.monto, 0))} en cash de ${xs.map((x) => "#" + lt(x.no)).join(", ")}.`)); return { ok: true };
   }
   compartida(b) { for (const id of (Array.isArray(b.ordenes) ? b.ordenes : []).slice(0, 50)) this.sql.exec("UPDATE fotos SET compartida=1 WHERE orden=? AND tipo='entrega'", String(id)); return { ok: true }; }
 
@@ -588,8 +627,8 @@ export class Entregas extends DurableObject {
     if (b.marca === "gaby" && !g.aprox && !z) { this.trafico = 1; r.millas = r1(this.tramo(this.punto(a.gabyRecogida || a.base)?.p || base, g.p).mi); }
     const rutas = (nueva) => { const xs = [...ps.map((p) => ({ ...p })), ...(nueva ? [nueva] : [])], { D, cfg } = this.cuentas(xs, a, ini), v = armarRutas(xs, D, cfg); return { mi: v.reduce((s, x) => s + x.millas, 0), tarde: v.reduce((s, x) => s + x.paradas.reduce((q, p) => q + p.tarde, 0), 0), v }; };
     const antes = rutas(null);
-    const probar = (h, abre = h - a.temprano) => {
-      const n = rutas({ id: "nueva", marca: b.marca === "gaby" ? "gaby" : "abba", xy: g.p, abre, cierra: h }), v = n.v.find((x) => x.paradas.some((p) => p.id === "nueva"));
+    const probar = (h, desde = h) => {
+      const n = rutas({ id: "nueva", marca: b.marca === "gaby" ? "gaby" : "abba", xy: g.p, abre: desde < h ? desde : h - a.temprano, desde, cierra: h }), v = n.v.find((x) => x.paradas.some((p) => p.id === "nueva"));
       return { hora: h, extra: Math.max(0, r1(n.mi - antes.mi)), tarde: Math.round(n.tarde - antes.tarde), con: v.paradas.filter((p) => p.id !== "nueva").map((p) => { const o = this.resumen(this.orden(p.id)); return { no: o.no, empresa: o.empresa, zona: o.zona, hora: o.hora }; }) };
     };
     for (let h = Math.ceil((ini + 30) / 60) * 60; h <= a.fin; h += 60) r.horas.push(probar(h));
@@ -597,7 +636,7 @@ export class Entregas extends DurableObject {
     const buenas = r.horas.filter((h) => h.tarde <= 2).sort((x, y) => x.extra - y.extra || lejos(x) - lejos(y));
     r.mejores = buenas.slice(0, 3); r.llenas = r.horas.filter((h) => h.tarde > 2).map((h) => h.hora);
     if (hh) {
-      r.elegida = probar(hh[1], hh[1] > hh[0] ? hh[0] : undefined);
+      r.elegida = probar(hh[1], hh[0]);
       // a su hora saldría sola, pero moviéndola un poco va junta con otra: se avisa, no se cambia
       if (!r.elegida.con.length) r.sugerida = buenas.find((h) => h.con.length && Math.abs(h.hora - hh[1]) <= a.mover && r.elegida.extra - h.extra >= 1) || null;
     }
@@ -618,13 +657,13 @@ export class Entregas extends DurableObject {
     const filas = this.ordenes(dia, dia).map((o) => ({ ...this.detalle(o.id), cerradaPortal: o.src.cerrada, cancelada: o.src.cancelada, excluida: !!o.ov?.excluir, cargo: o.cargo || null, cambios: o.cambios || [] }));
     return { hoy: hoy(), ahora: minuto(), dia, ajustes: { ...pub, google: !!googleKey, clave: !!this.leer("clave"), telegram: this.verTg() }, plan: await this.plan(dia), activa: act && act.dia === dia ? act : null, ordenes: filas,
       atrasadas: this.sql.exec("SELECT v FROM ordenes WHERE dia<? AND (dia='' OR dia>=?)", hoy(), masDias(hoy(), -30)).toArray().map((r) => JSON.parse(r.v)).filter((o) => this.viva(o) && o.estado !== "entregada").map((o) => this.detalle(o.id)),
-      turnos: this.turnos(31), cuenta: this.cuenta(), gasolina: this.gasolina().slice(0, 40), novedades: this.leer("novedades", []).filter((x) => !x.visto), agenda: await this.verAgenda() };
+      turnos: this.turnos(31), cuenta: this.cuenta(), gasolina: this.gasolina().slice(0, 40), cash: this.cashPendiente(), pagos: act ? act.ids.map((id) => this.detalle(id)).filter((o) => o && this.esperaPago(o)) : [], novedades: this.leer("novedades", []).filter((x) => !x.visto), agenda: await this.verAgenda() };
   }
   async guardarAjustes(b) {
     const a = this.leer("ajustes", {}), n = (k, min, max) => { if (b[k] !== undefined) { const v = Number(b[k]); if (!(v >= min && v <= max)) throw new Fallo(400, "invalid", "Revisa el valor de " + k + "."); a[k] = v; } };
-    n("tarifa", 0, 100); n("temprano", 0, 240); n("servicio", 0, 60); n("colchon", 0, 120); n("trafico", 1, 3); n("maxParadas", 1, 15); n("cerca", 0.5, 30); n("mover", 15, 480); n("gasolina", 1, 500); n("inicio", 0, 1439); n("fin", 1, 1440);
+    n("tarifa", 0, 100); n("temprano", 0, 240); n("servicio", 0, 60); n("colchon", 0, 120); n("trafico", 1, 3); n("maxParadas", 1, 15); n("cerca", 0.5, 30); n("juntar", 0, 480); n("mover", 15, 480); n("gasolina", 1, 500); n("inicio", 0, 1439); n("fin", 1, 1440);
     if ((a.fin ?? AJUSTES.fin) <= (a.inicio ?? AJUSTES.inicio)) throw new Fallo(400, "invalid", "El turno termina antes de empezar.");
-    for (const k of ["nombre", "base", "gabyRecogida", "gasTel", "zelle"]) if (b[k] !== undefined) a[k] = txt(b[k]);
+    for (const k of ["nombre", "base", "gabyRecogida", "gasTel", "zelle", "cashA"]) if (b[k] !== undefined) a[k] = txt(b[k]);
     if (b.modo !== undefined) a.modo = b.modo === "ida_vuelta" ? "ida_vuelta" : "ida";
     if (Array.isArray(b.instrucciones)) a.instrucciones = b.instrucciones.map((x) => txt(x, 240)).filter(Boolean).slice(0, 15);
     if (b.grupos) { a.grupos = {}; for (const k of ["gaby", "abba", "general"]) { const v = txt(b.grupos[k]); if (v && !/^https:\/\/chat\.whatsapp\.com\/[\w-]+(\?[\w=&-]*)?$/.test(v)) throw new Fallo(400, "invalid", "El enlace del grupo debe empezar por https://chat.whatsapp.com/"); a.grupos[k] = v; } }
