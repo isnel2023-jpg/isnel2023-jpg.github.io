@@ -21,3 +21,7 @@ new_sqlite_classes = ["Entregas"]
 # Lee el número del tablero en la foto de las millas (plan gratis de Workers AI)
 [ai]
 binding = "AI"
+
+# Revisa cada 5 minutos si hay que avisarle algo al repartidor (salidas, deliveries nuevos)
+[triggers]
+crons = ["*/5 * * * *"]

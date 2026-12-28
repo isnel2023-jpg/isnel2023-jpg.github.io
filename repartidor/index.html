@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' blob: data:; connect-src https://lion-entregas.lionsystems.workers.dev; manifest-src 'self'; base-uri 'none'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' blob: data:; connect-src https://lion-entregas.lionsystems.workers.dev; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <meta name="referrer" content="no-referrer">
@@ -15,13 +15,13 @@
 <link rel="icon" type="image/png" sizes="64x64" href="/assets/favicon-64.png?v=2"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=2">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700&family=Figtree:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="/repartidor/app.css?v=1">
+<link rel="stylesheet" href="/repartidor/app.css?v=2">
 </head>
 <body>
 <header id="cab" hidden><div><b id="cabT">Entregas</b><span id="cabS"></span></div><span id="red" hidden></span></header>
 <main id="app"><p class="nada">Cargando…</p></main>
 <nav id="nav" hidden><button type="button" data-ir="hoy">Hoy</button><button type="button" data-ir="manana">Mañana</button><button type="button" data-ir="hechas">Hechas</button><button type="button" data-ir="ayuda">Ayuda</button></nav>
 <div id="aviso" role="status" aria-live="polite" hidden></div>
-<script src="/repartidor/app.js?v=1"></script>
+<script src="/repartidor/app.js?v=2"></script>
 </body>
 </html>

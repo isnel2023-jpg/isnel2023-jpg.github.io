@@ -5,6 +5,7 @@
 // Todo queda en una sola base (Durable Object). Las direcciones de los clientes nunca están en el repo ni en una página pública.
 import { DurableObject } from "cloudflare:workers";
 import { leerEntrega, leerHora, armarRutas } from "./rutas.js";
+import { crearLlaves, altaValida, mandar } from "./avisos.js";
 import { ZIPS } from "./zips.js";
 
 const TZ = "America/New_York";
@@ -15,7 +16,7 @@ const NOMBRE = { gaby: "Gaby Flowers", abba: "ABBA Roses" };
 const AJUSTES = {
   nombre: "", base: "", gabyRecogida: "", tarifa: 1, modo: "ida", inicio: 480, fin: 1020,
   temprano: 60, servicio: 8, colchon: 10, trafico: 1.25, maxParadas: 6, cerca: 5, mover: 180,
-  grupos: { gaby: "", abba: "", general: "" },
+  grupos: { gaby: "", abba: "", general: "" }, contactos: { gaby: [], abba: [] }, gasolina: 25,
   instrucciones: [
     "Revisa que el número de orden del ramo sea el mismo que sale aquí.",
     "Al llegar, llama o escríbele a la persona que recibe.",
@@ -70,6 +71,8 @@ export default {
     for (const [k, v] of Object.entries({ ...cors(req), "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "content-security-policy": "default-src 'none'; frame-ancestors 'none'" })) h.set(k, v);
     return new Response(res.body, { status: res.status, headers: h });
   },
+  // cada 5 minutos: ¿hay algo que avisarle al repartidor?
+  async scheduled(ev, env, ctx) { ctx.waitUntil(env.BASE.get(env.BASE.idFromName("lion")).revisarAvisos()); },
 };
 
 export class Entregas extends DurableObject {
@@ -126,15 +129,17 @@ export class Entregas extends DurableObject {
   async fetch(req) {
     try {
       const u = new URL(req.url), ruta = req.method + " " + u.pathname.replace(/\/+$/, "");
+      // la primera vez, los ajustes privados (taller, contraseña, teléfonos) salen del secreto INICIAL y no del repo
+      if (this.env.INICIAL && !this.leer("ajustes")) await this.guardarAjustes(JSON.parse(this.env.INICIAL));
       if (ruta === "POST /entrar") return Response.json(await this.entrar(req));
       const yo = await this.identidad(req);
       const cuerpo = async () => { try { return (await req.json()) || {}; } catch (e) { throw new Fallo(400, "invalid", "Datos no válidos."); } };
       if (req.method === "GET" && u.pathname.startsWith("/foto/")) { if (yo.rol === "vendedor") throw new Fallo(403, "forbidden", "No tienes permiso."); return this.verFoto(u.pathname.slice(6)); }
       const rep = { "GET /ruta": () => this.verRuta(), "POST /millas/leer": () => this.leerMillas(req), "POST /turno/inicio": async () => this.turnoInicio(await cuerpo()), "POST /turno/fin": async () => this.turnoFin(await cuerpo()),
         "POST /viaje/empezar": async () => this.empezarViaje(await cuerpo()), "POST /parada/iniciar": async () => this.iniciar(await cuerpo()), "POST /parada/entregada": async () => this.entregada(await cuerpo()), "POST /parada/fallo": async () => this.noEntregada(await cuerpo()),
-        "POST /foto": () => this.subirFoto(req, u.searchParams), "POST /foto/compartida": async () => this.compartida(await cuerpo()) };
+        "POST /foto": () => this.subirFoto(req, u.searchParams), "POST /foto/compartida": async () => this.compartida(await cuerpo()), "GET /avisos/llave": async () => ({ llave: (await this.llavesAviso()).publica }), "POST /avisos/alta": async () => this.altaAviso(await cuerpo()), "POST /avisos/baja": async () => this.bajaAviso(await cuerpo()), "POST /gasolina": async () => this.pedirGasolina(await cuerpo()) };
       const ven = { "POST /sync": async () => this.sync(yo, await cuerpo()), "GET /agenda": () => this.agenda(yo), "POST /agenda/consulta": async () => this.consulta(await cuerpo()), "POST /agenda/hora": async () => this.cambiarHora(yo, await cuerpo()) };
-      const adm = { "GET /admin": () => this.admin(u.searchParams.get("dia")), "POST /admin/ajustes": async () => this.guardarAjustes(await cuerpo()), "POST /admin/orden": async () => this.adminOrden(await cuerpo()), "POST /admin/pagado": async () => this.pagado(await cuerpo()), "POST /admin/turno": async () => this.adminTurno(await cuerpo()) };
+      const adm = { "GET /admin": () => this.admin(u.searchParams.get("dia")), "POST /admin/ajustes": async () => this.guardarAjustes(await cuerpo()), "POST /admin/orden": async () => this.adminOrden(await cuerpo()), "POST /admin/pagado": async () => this.pagado(await cuerpo()), "POST /admin/turno": async () => this.adminTurno(await cuerpo()), "POST /admin/gasolina": async () => this.adminGasolina(await cuerpo()) };
       const f = (yo.rol === "repartidor" && rep[ruta]) || (yo.rol !== "repartidor" && ven[ruta]) || (yo.rol === "admin" && adm[ruta]);
       if (!f) throw rep[ruta] || ven[ruta] || adm[ruta] ? new Fallo(403, "forbidden", "No tienes permiso.") : new Fallo(404, "not_found", "No existe.");
       return Response.json(await f());
@@ -308,7 +313,7 @@ export class Entregas extends DurableObject {
     return { hoy: d, ahora: minuto(), nombre: a.nombre, horario: [a.inicio, a.fin], turno, previo, activa: act ? { ...act, paradas: act.ids.map((id) => ({ ...this.detalle(id), ...(act.plan || {})[id] })) } : null,
       plan: this.conDetalle(await this.plan(d)), manana: this.conDetalle(await this.plan(m)),
       hechas: this.ordenes(d, d).filter((o) => ["entregada", "fallida"].includes(o.estado) && !o.manual).sort((x, y) => (x.fin || 0) - (y.fin || 0)).map((o) => this.detalle(o.id)),
-      taller: a.base, recogida: a.gabyRecogida, grupos: a.grupos, instrucciones: a.instrucciones, google: !!a.googleKey };
+      taller: a.base, recogida: a.gabyRecogida, grupos: a.grupos, instrucciones: a.instrucciones, contactos: a.contactos, gasolina: { monto: a.gasolina, ultima: this.gasolina().find((x) => !x.dada || x.dada > Date.now() - 12 * 36e5) || null }, google: !!a.googleKey };
   }
   async imagen(req) {
     const b = await req.arrayBuffer(), u = new Uint8Array(b);
@@ -383,7 +388,7 @@ export class Entregas extends DurableObject {
     if (con.length && this.punto(a.base)?.p) {
       const { D, cfg } = this.cuentas(con, a, t); let prev = 0;
       if (cfg.pGaby && con.some((p) => p.marca === "gaby")) { const x = D(0, 1); t += x.min + a.servicio; mi += x.mi; prev = 1; }
-      for (const p of con) { const x = D(prev, p.p); t += x.min; mi += x.mi; plan[p.id] = { llega: Math.round(t), millas: r1(x.mi) }; t += a.servicio; prev = p.p; }
+      for (const p of con) { const x = D(prev, p.p); t += x.min; mi += x.mi; plan[p.id] = { llega: Math.round(t), millas: r1(x.mi), min: Math.round(x.min) }; t += a.servicio; prev = p.p; }
       const x = D(prev, 0); t += x.min; mi += x.mi;
     }
     this.poner("activa", { dia: d, ids, t: Date.now(), regresa: Math.round(t), millas: r1(mi), plan, recogeGaby: !!a.gabyRecogida && ids.some((id) => this.orden(id).src.marca === "gaby") });
@@ -423,17 +428,65 @@ export class Entregas extends DurableObject {
   }
   compartida(b) { for (const id of (Array.isArray(b.ordenes) ? b.ordenes : []).slice(0, 50)) this.sql.exec("UPDATE fotos SET compartida=1 WHERE orden=? AND tipo='entrega'", String(id)); return { ok: true }; }
 
+  // ---------------------------------------------------------------- avisos al celular del repartidor
+  async llavesAviso() { let k = this.leer("vapid"); if (!k) { k = await crearLlaves(); this.poner("vapid", k); } return k; }
+  async altaAviso(b) {
+    const s = b.sub; if (!altaValida(s)) throw new Fallo(400, "invalid", "Este celular no se pudo activar para recibir avisos.");
+    this.poner("avisos", [{ endpoint: s.endpoint, keys: { p256dh: s.keys.p256dh, auth: s.keys.auth } }, ...this.leer("avisos", []).filter((x) => x.endpoint !== s.endpoint)].slice(0, 4));
+    if (b.prueba) await this.avisar("Avisos activados", "Por aquí te avisamos cuántos deliveries tienes y cuándo salir.", "prueba"); return { ok: true };
+  }
+  bajaAviso(b) { this.poner("avisos", this.leer("avisos", []).filter((x) => x.endpoint !== b.endpoint)); return { ok: true }; }
+  async avisar(titulo, texto, tag) {
+    const k = await this.llavesAviso(), muertos = [];
+    for (const s of this.leer("avisos", [])) try { const r = await mandar(s, k, { titulo, texto, tag }, 1800); if (r === 404 || r === 410) muertos.push(s.endpoint); else if (r >= 300) console.warn("aviso:", r); } catch (e) { console.warn("aviso:", e.message); }
+    if (muertos.length) this.poner("avisos", this.leer("avisos", []).filter((x) => !muertos.includes(x.endpoint)));
+  }
+  async revisarAvisos() {
+    const a = this.ajustes(), m = minuto(), d = hoy(); if (!this.leer("avisos", []).length || m < a.inicio - 30 || m > a.fin + 60) return;
+    let ya = this.leer("avisado"); if (!ya || ya.dia !== d) ya = { dia: d, k: [], ids: null };
+    const turno = this.leer("turno:" + d), act = this.activa(), pl = await this.plan(d), ps = pl.viajes.flatMap((v) => v.paradas), ids = [...ps, ...pl.sin].map((x) => x.id), n = (x) => `${x} ${x === 1 ? "delivery" : "deliveries"}`, h12 = (x) => `${Math.floor(x / 60) % 12 || 12}:${String(x % 60).padStart(2, "0")} ${x < 720 ? "am" : "pm"}`;
+    const una = (k) => !ya.k.includes(k) && ya.k.push(k), out = [];
+    if (una("dia")) out.push([ids.length ? `Hoy tienes ${n(ids.length)}` : "Hoy no tienes deliveries por ahora", pl.viajes[0] ? `Tu primera salida es a las ${h12(pl.viajes[0].sale)}.` : ids.length ? "Mira la lista en tu portal." : "Si entra uno, te avisamos.", "dia"]);
+    else { const nuevas = ids.filter((id) => !(ya.ids || []).includes(id)); if (nuevas.length) out.push([`Entró ${nuevas.length === 1 ? "un delivery nuevo" : n(nuevas.length) + " más"} para hoy`, `Te quedan ${n(ids.length)}. Mira tu ruta.`, "nuevo"]); }
+    ya.ids = [...new Set([...(ya.ids || []), ...ids])];
+    const v = pl.viajes[0];
+    if (v && !act && !(turno && turno.fin)) {
+      const falta = v.sale - m, tarde = Math.max(...v.paradas.map((p) => p.tarde || 0)), foto = turno ? "" : " Primero toma la foto de las millas.", que = n(v.paradas.length);
+      const nivel = tarde > 2 ? 3 : falta <= 2 ? 2 : falta <= 12 ? 1 : falta <= 32 ? 0 : -1, k = "sale:" + v.paradas[0].id + ":";
+      if (nivel >= 0 && !ya.k.some((x) => x.startsWith(k) && +x.slice(k.length) >= nivel)) {
+        ya.k.push(k + nivel);
+        out.push([[`Sales en ${falta} minutos`, `¡Apura! Sales en ${falta} minutos`, "Ya es hora de salir", `¡Apura! Vas ${tarde} minutos tarde`][nivel], `Llevas ${que}. ${nivel < 2 ? "Ve subiendo las flores al carro." : "Sal ya para llegar a tiempo."}${foto}`, "salida"]);
+      }
+    }
+    if (turno && !turno.fin && !act && !ids.length && m >= a.fin && una("cierre")) out.push(["Cierra tu turno", "Manda las fotos que falten y toma la foto de las millas del carro.", "cierre"]);
+    this.poner("avisado", ya); for (const x of out) await this.avisar(...x);
+  }
+
+  // ---------------------------------------------------------------- gasolina: el repartidor la pide y el administrador anota que se la dio
+  gasolina() { return this.leer("gasolina", []); }
+  pedirGasolina(b) {
+    const xs = this.gasolina(); if (xs.some((x) => !x.dada)) return { ok: true }; // ya hay una pedida
+    const t = this.cuando(b); this.poner("gasolina", [{ id: rnd(6), t, dia: hoy(t), cuando: txt(b.cuando, 60), monto: this.ajustes().gasolina, dada: 0 }, ...xs].slice(0, 200)); return { ok: true };
+  }
+  adminGasolina(b) {
+    const xs = this.gasolina(), m = Number(b.monto); if (b.monto !== undefined && !(m > 0 && m < 1000)) throw new Fallo(400, "invalid", "Revisa el monto.");
+    if (b.nueva) xs.unshift({ id: rnd(6), t: Date.now(), dia: hoy(), cuando: "", monto: m || this.ajustes().gasolina, dada: Date.now() });
+    else { const x = xs.find((y) => y.id === b.id); if (!x) throw new Fallo(404, "not_found", "Ese registro ya no está."); if (b.borrar) xs.splice(xs.indexOf(x), 1); else { x.dada = Date.now(); if (m) x.monto = m; } }
+    this.poner("gasolina", xs.slice(0, 200)); return { ok: true };
+  }
+
   // ---------------------------------------------------------------- cuenta de Gaby: millas × tarifa
-  // Desde donde salen sus flores hasta el cliente. No cambia porque la orden vaya en ruta con las de ABBA.
+  // Se cobran las millas que el vendedor puso en la orden (solo ida). Las del mapa quedan al lado para comparar,
+  // y se usan si la orden no trae millas. No cambia porque la orden vaya en ruta con las de ABBA.
   cobrar(o, millas) {
     if (o.src.marca !== "gaby") return;
-    const a = this.ajustes(), vuelta = a.modo === "ida_vuelta"; let mi = null, aprox = false;
-    if (millas != null) mi = r1(millas);
-    else {
+    const a = this.ajustes(), vuelta = a.modo === "ida_vuelta"; let mapa = null, aprox = false;
+    {
       this.trafico = 1; const g = this.punto(this.ef(o).direccion), de = this.punto(a.gabyRecogida || a.base);
-      if (g?.p && de?.p) { const i = this.tramo(de.p, g.p), v = vuelta ? this.tramo(g.p, de.p) : null; mi = r1(i.mi + (v ? v.mi : 0)); aprox = !!(i.aprox || g.aprox); }
+      if (g?.p && de?.p) { const i = this.tramo(de.p, g.p), v = vuelta ? this.tramo(g.p, de.p) : null; mapa = r1(i.mi + (v ? v.mi : 0)); aprox = !!(i.aprox || g.aprox); }
     }
-    o.cargo = { dia: hoy(o.fin || Date.now()), millas: mi, tarifa: a.tarifa, total: mi == null ? null : r2(mi * a.tarifa), modo: a.modo, aprox, pagado: o.cargo?.pagado || 0 };
+    const puestas = millas ?? (o.src.millas || null), mi = puestas == null ? mapa : r1(puestas);
+    o.cargo = { dia: hoy(o.fin || Date.now()), millas: mi, tarifa: a.tarifa, total: mi == null ? null : r2(mi * a.tarifa), modo: a.modo, de: millas != null ? "admin" : puestas != null ? "orden" : "mapa", mapa, aprox: puestas == null && aprox, pagado: o.cargo?.pagado || 0 };
   }
   cuenta() {
     const sem = {};
@@ -479,20 +532,39 @@ export class Entregas extends DurableObject {
     return { hoy: d, ahora: minuto(), horario: [a.inicio, a.fin], ordenes: xs.map((x) => this.limpio(x)).sort((m, n) => m.dia.localeCompare(n.dia) || (m.hora ?? 1e4) - (n.hora ?? 1e4)), dias, avisos: this.avisos(xs.filter((x) => x.estado === "pendiente"), juntas, a) };
   }
   agenda(yo) { return this.verAgenda().then((r) => ({ ...r, marcas: yo.rol === "admin" ? ["gaby", "abba"] : Object.keys(NOMBRE).filter((m) => yo.marcas.includes(NOMBRE[m].toLowerCase())) })); }
-  // Un vendedor tiene un delivery nuevo: ¿a qué hora conviene ofrecérselo al cliente?
+  // Un vendedor tiene un delivery nuevo: el día por horas, con las entregas de las dos empresas.
+  // Con la zona dice en qué horas se une sola a una ruta; con la hora pedida, qué pasaría a esa hora.
   async consulta(b) {
-    const dia = b.dia, zona = txt(b.zona); if (!esDia(dia) || dia < hoy()) throw new Fallo(400, "invalid", "Escoge el día.");
-    const z = ZIPS[zona], g = z ? { p: [z[0], z[1]], zona: z[2], zip: zona } : zona.length > 7 ? await this.buscar(zona) : null;
-    if (!g || g.no) throw new Fallo(400, "zona", "No encontré esa zona. Escribe el ZIP code (5 números) o la dirección completa.");
-    const a = this.ajustes(); if (!this.punto(a.base)?.p) throw new Fallo(409, "base", "Falta la dirección del taller en Ajustes.");
-    const pl = await this.plan(dia), ids = pl.viajes.flatMap((v) => v.paradas.map((p) => p.id)), ps = ids.map((id) => this.parada(this.orden(id), a)).filter(Boolean);
+    const dia = b.dia, zona = txt(b.zona), hh = leerHora(b.hora); if (!esDia(dia) || dia < hoy()) throw new Fallo(400, "invalid", "Escoge el día.");
+    const z = ZIPS[zona], g = z ? { p: [z[0], z[1]], zona: z[2], zip: zona } : zona.length > 7 ? await this.buscar(zona) : null, hay = !!g && !g.no;
+    if (!hay && !b.calendario) throw new Fallo(400, "zona", "No encontré esa zona. Escribe el ZIP code (5 números) o la dirección completa.");
+    const a = this.ajustes(), pl = await this.plan(dia), base = this.punto(a.base)?.p; if (!base && !b.calendario) throw new Fallo(409, "base", "Falta la dirección del taller en Ajustes.");
     const act = this.activa(), ini = dia === hoy() ? Math.max(a.inicio, minuto(), act?.regresa || 0) : a.inicio;
-    const probar = (h) => { const xs = [...ps.map((p) => ({ ...p })), ...(h == null ? [] : [{ id: "nueva", marca: "abba", xy: g.p, abre: h - a.temprano, cierra: h }])]; const { D, cfg } = this.cuentas(xs, a, ini); const v = armarRutas(xs, D, cfg); return { mi: v.reduce((s, x) => s + x.millas, 0), tarde: v.reduce((s, x) => s + x.paradas.reduce((q, p) => q + p.tarde, 0), 0), v }; };
-    const antes = probar(null), horas = [];
-    for (let h = Math.ceil((ini + 30) / 60) * 60; h <= a.fin; h += 60) { const r = probar(h), v = r.v.find((x) => x.paradas.some((p) => p.id === "nueva")); horas.push({ hora: h, extra: Math.max(0, r1(r.mi - antes.mi)), tarde: Math.round(r.tarde - antes.tarde), con: v ? v.paradas.filter((p) => p.id !== "nueva").map((p) => { const o = this.resumen(this.orden(p.id)); return { no: o.no, empresa: o.empresa, zona: o.zona, hora: o.hora }; }) : [] }); }
+    const ordenes = this.ordenes(dia, dia).filter((o) => this.viva(o) && ["pendiente", "en_camino"].includes(o.estado)).map((o) => {
+      const v = pl.viajes.find((x) => x.paradas.some((p) => p.id === o.id)), { p, ...r } = this.resumen(o);
+      return { ...r, ruta: v ? pl.viajes.indexOf(v) + 1 : 0, junta: !!v && v.paradas.length > 1 };
+    });
+    const r = { dia, horario: [a.inicio, a.fin], desde: ini, ordenes, zona: hay ? [g.zona, g.zip].filter(Boolean).join(" ") : "", pedida: hh ? hh[1] : null, millas: null, tarifa: a.tarifa, horas: [], mejores: [], llenas: [], elegida: null, sugerida: null };
+    if (!hay || !base) return r;
+    const ps = pl.viajes.flatMap((v) => v.paradas.map((p) => this.parada(this.orden(p.id), a))).filter(Boolean);
+    await this.medir(this.cuentas([...ps, { xy: g.p }], a, ini).pts.filter(Boolean));
+    if (b.marca === "gaby" && !g.aprox && !z) { this.trafico = 1; r.millas = r1(this.tramo(this.punto(a.gabyRecogida || a.base)?.p || base, g.p).mi); }
+    const rutas = (nueva) => { const xs = [...ps.map((p) => ({ ...p })), ...(nueva ? [nueva] : [])], { D, cfg } = this.cuentas(xs, a, ini), v = armarRutas(xs, D, cfg); return { mi: v.reduce((s, x) => s + x.millas, 0), tarde: v.reduce((s, x) => s + x.paradas.reduce((q, p) => q + p.tarde, 0), 0), v }; };
+    const antes = rutas(null);
+    const probar = (h, abre = h - a.temprano) => {
+      const n = rutas({ id: "nueva", marca: b.marca === "gaby" ? "gaby" : "abba", xy: g.p, abre, cierra: h }), v = n.v.find((x) => x.paradas.some((p) => p.id === "nueva"));
+      return { hora: h, extra: Math.max(0, r1(n.mi - antes.mi)), tarde: Math.round(n.tarde - antes.tarde), con: v.paradas.filter((p) => p.id !== "nueva").map((p) => { const o = this.resumen(this.orden(p.id)); return { no: o.no, empresa: o.empresa, zona: o.zona, hora: o.hora }; }) };
+    };
+    for (let h = Math.ceil((ini + 30) / 60) * 60; h <= a.fin; h += 60) r.horas.push(probar(h));
     const lejos = (h) => Math.min(999, ...h.con.map((c) => Math.abs((c.hora ?? h.hora) - h.hora))); // a igual recorrido, la hora de la entrega con la que va junta
-    const buenas = horas.filter((h) => h.tarde <= 2).sort((x, y) => x.extra - y.extra || lejos(x) - lejos(y));
-    return { dia, zona: [g.zona, g.zip].filter(Boolean).join(" "), mejores: buenas.slice(0, 3), llenas: horas.filter((h) => h.tarde > 2).map((h) => h.hora) };
+    const buenas = r.horas.filter((h) => h.tarde <= 2).sort((x, y) => x.extra - y.extra || lejos(x) - lejos(y));
+    r.mejores = buenas.slice(0, 3); r.llenas = r.horas.filter((h) => h.tarde > 2).map((h) => h.hora);
+    if (hh) {
+      r.elegida = probar(hh[1], hh[1] > hh[0] ? hh[0] : undefined);
+      // a su hora saldría sola, pero moviéndola un poco va junta con otra: se avisa, no se cambia
+      if (!r.elegida.con.length) r.sugerida = buenas.find((h) => h.con.length && Math.abs(h.hora - hh[1]) <= a.mover && r.elegida.extra - h.extra >= 1) || null;
+    }
+    return r;
   }
   cambiarHora(yo, b) {
     const o = this.orden(b.id), h = leerHora(b.hora); if (!o || o.estado !== "pendiente") throw new Fallo(409, "no", "Esa entrega ya salió o ya no está.");
@@ -509,18 +581,19 @@ export class Entregas extends DurableObject {
     const filas = this.ordenes(dia, dia).map((o) => ({ ...this.detalle(o.id), cerradaPortal: o.src.cerrada, cancelada: o.src.cancelada, excluida: !!o.ov?.excluir, cargo: o.cargo || null, cambios: o.cambios || [] }));
     return { hoy: hoy(), ahora: minuto(), dia, ajustes: { ...pub, google: !!googleKey, clave: !!this.leer("clave") }, plan: await this.plan(dia), activa: act && act.dia === dia ? act : null, ordenes: filas,
       atrasadas: this.sql.exec("SELECT v FROM ordenes WHERE dia<? AND (dia='' OR dia>=?)", hoy(), masDias(hoy(), -30)).toArray().map((r) => JSON.parse(r.v)).filter((o) => this.viva(o) && o.estado !== "entregada").map((o) => this.detalle(o.id)),
-      turnos: this.turnos(31), cuenta: this.cuenta(), agenda: await this.verAgenda() };
+      turnos: this.turnos(31), cuenta: this.cuenta(), gasolina: this.gasolina().slice(0, 40), agenda: await this.verAgenda() };
   }
   async guardarAjustes(b) {
     const a = this.leer("ajustes", {}), n = (k, min, max) => { if (b[k] !== undefined) { const v = Number(b[k]); if (!(v >= min && v <= max)) throw new Fallo(400, "invalid", "Revisa el valor de " + k + "."); a[k] = v; } };
-    n("tarifa", 0, 100); n("temprano", 0, 240); n("servicio", 0, 60); n("colchon", 0, 120); n("trafico", 1, 3); n("maxParadas", 1, 15); n("cerca", 0.5, 30); n("mover", 15, 480); n("inicio", 0, 1439); n("fin", 1, 1440);
+    n("tarifa", 0, 100); n("temprano", 0, 240); n("servicio", 0, 60); n("colchon", 0, 120); n("trafico", 1, 3); n("maxParadas", 1, 15); n("cerca", 0.5, 30); n("mover", 15, 480); n("gasolina", 1, 500); n("inicio", 0, 1439); n("fin", 1, 1440);
     if ((a.fin ?? AJUSTES.fin) <= (a.inicio ?? AJUSTES.inicio)) throw new Fallo(400, "invalid", "El turno termina antes de empezar.");
     for (const k of ["nombre", "base", "gabyRecogida"]) if (b[k] !== undefined) a[k] = txt(b[k]);
     if (b.modo !== undefined) a.modo = b.modo === "ida_vuelta" ? "ida_vuelta" : "ida";
     if (Array.isArray(b.instrucciones)) a.instrucciones = b.instrucciones.map((x) => txt(x, 240)).filter(Boolean).slice(0, 15);
     if (b.grupos) { a.grupos = {}; for (const k of ["gaby", "abba", "general"]) { const v = txt(b.grupos[k]); if (v && !/^https:\/\/chat\.whatsapp\.com\/[\w-]+(\?[\w=&-]*)?$/.test(v)) throw new Fallo(400, "invalid", "El enlace del grupo debe empezar por https://chat.whatsapp.com/"); a.grupos[k] = v; } }
+    if (b.contactos) { a.contactos = {}; for (const k of ["gaby", "abba"]) a.contactos[k] = (Array.isArray(b.contactos[k]) ? b.contactos[k] : []).map((c) => ({ nombre: txt(c && c.nombre, 40), tel: txt(c && c.tel, 30) })).filter((c) => c.nombre).slice(0, 4); for (const c of [...a.contactos.gaby, ...a.contactos.abba]) if (c.tel.replace(/\D/g, "").length < 10) throw new Fallo(400, "invalid", `Escribe el teléfono completo de ${c.nombre}.`); }
     if (b.googleKey) a.googleKey = txt(b.googleKey, 100); if (b.quitarGoogle) delete a.googleKey;
-    if (b.clave) { const c = String(b.clave); if (c.length < 6) throw new Fallo(400, "invalid", "La contraseña necesita mínimo 6 caracteres."); const sal = rnd(16); this.poner("clave", { sal, hash: await clavear(c, sal), llave: rnd(32) }); } // llave nueva = se cierran las sesiones anteriores
+    if (b.clave) { const c = String(b.clave); if (c.length < 6) throw new Fallo(400, "invalid", "La contraseña necesita mínimo 6 caracteres."); const sal = rnd(16); this.poner("avisos", []); this.poner("clave", { sal, hash: await clavear(c, sal), llave: rnd(32) }); } // llave nueva = se cierran las sesiones anteriores
     this.poner("ajustes", a);
     let aviso = ""; for (const [k, t] of [["base", "del taller"], ["gabyRecogida", "donde se recogen las flores de Gaby"]]) if (a[k]) { const g = await this.buscar(a[k]); if (!g || g.no || g.aprox) aviso = `No encontré exacta la dirección ${t}. Escríbela con número, calle, ciudad, FL y ZIP.`; }
     return { ok: true, aviso };

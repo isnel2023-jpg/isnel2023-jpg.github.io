@@ -39,6 +39,7 @@ export function leerEntrega(s) {
     extras: (s.extras || []).map((e) => limpio(e && e.name, 60)).concat((s.addons || []).filter((e) => e && e.kind === "extra").map((e) => limpio(e.concept, 60))).filter(Boolean).slice(0, 12),
     dia: /^\d{4}-\d{2}-\d{2}$/.test(s.deliveryDay || "") ? s.deliveryDay : "",
     saldo: Math.max(0, Math.round(((+s.total || 0) - (+s.paid || 0)) * 100) / 100),
+    millas: Number((notas.match(/Millas del delivery:\s*(\d+(?:\.\d+)?)/i) || [])[1]) || 0, // las escribe quien crea la orden de Gaby
     cancelada: s.status === "cancelada", cerrada: !!s.delivered,
   };
   if (a.entrega && a.entrega.tipo) {

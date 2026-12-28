@@ -21,17 +21,36 @@ npx wrangler deploy
 Primero se publica el servidor y después la página. Para comprobar: `https://lion-entregas.lionsystems.workers.dev/ruta`
 debe responder `Entra con tu contraseña.`
 
+Los datos privados no van en el repo. Se escriben en el panel (Entregas > Ajustes) o, la primera vez, con un secreto
+que el servidor lee solo si todavía no hay ajustes guardados:
+
+```
+npx wrangler secret put INICIAL
+{"base":"…","clave":"…","contactos":{"gaby":[{"nombre":"…","tel":"…"}],"abba":[{"nombre":"…","tel":"…"}]}}
+```
+
 ## Cómo funciona
 
 - **Órdenes:** cuando alguien tiene abierto un portal, el servidor lee las órdenes con la sesión de esa persona
   (`POST /sync`). Entran las de Gaby Flowers y ABBA Roses que llevan delivery; no entran los eventos ni las de Houston.
 - **Entregada:** el repartidor la marca y el portal que esté abierto la guarda como entregada en la orden.
-- **Cobro a Gaby Flowers:** millas del taller al cliente por la tarifa. Se congela al entregar. "Solo ida" es el valor
-  inicial; se cambia en Ajustes y vale para las entregas siguientes.
+- **Cobro a Gaby Flowers:** se cobran las millas (solo ida) que el vendedor escribe al crear la orden, por la
+  tarifa. Se congela al entregar. Si la orden no trae millas, se usan las del mapa. El panel avisa cuando las dos
+  son muy distintas.
+- **Calendario al crear la orden:** `POST /agenda/consulta` devuelve el día por horas con las entregas de las dos
+  empresas y dice en qué horas la nueva se une sola a una ruta. Se pinta en los huecos `[data-ecal]` de las hojas.
 - **Distancias:** sin clave de Google usa el buscador de direcciones del Censo y las rutas de OpenStreetMap (OSRM).
   Con la clave usa Google (Geocoding API y Routes API). Cada resultado se guarda para no pedirlo dos veces.
 - **Millas del carro:** Workers AI lee el tablero en la foto; el repartidor confirma el número y se guardan los dos.
+- **Aviso al cliente:** el repartidor toca un botón y se abre WhatsApp con el mensaje escrito (orden y minutos que
+  faltan). No se manda solo: WhatsApp no lo permite sin su API de pago.
+- **Avisos al repartidor:** `avisos.js` manda notificaciones al celular (Web Push) desde un cron de 5 minutos: cuántos
+  deliveries hay, 30 y 10 minutos antes de salir, a la hora de salir, si va tarde y si entra uno nuevo. Las llaves
+  se crean solas en el servidor. En iPhone solo funciona con el portal agregado a la pantalla de inicio.
+- **Gasolina:** el repartidor la pide, el administrador toca "Ya se los di" y queda anotada.
 - **Fotos:** las de entregas se borran a los 90 días y las del tablero a los 400.
 
 La cabecera del código del portal dice que se genera con `build/build.py`, que no está en este repo. Si se vuelve a
-generar, hay que conservar `P.marcarEntregada`, `conEntrega` y los campos Dirección, Quién recibe y Hora de "Subir orden".
+generar, hay que conservar `P.marcarEntregada`, `conEntrega`, los huecos
+`data-ecal` y los campos Dirección, Quién recibe, Hora y Millas, y el
+celular obligatorio cuando hay delivery.

@@ -14,8 +14,8 @@
   const mapa = (d) => "https://www.google.com/maps/dir/?api=1&travelmode=driving&dir_action=navigate&destination=" + encodeURIComponent(d);
   const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
 
-  let token = g("token"), R = null, tab = "hoy", pant = null, sel = null, tablero = null, cargado = {};
-  try { R = JSON.parse(g("ruta") || "null"); } catch (e) {}
+  let token = g("token"), R = null, tab = "hoy", pant = null, sel = null, tablero = null, cargado = {}, avisados = {};
+  try { R = JSON.parse(g("ruta") || "null"); avisados = JSON.parse(g("avisados") || "{}"); } catch (e) {}
 
   let avisoT; function avisar(t, mal) { const a = $("aviso"); a.textContent = t; a.className = mal ? "mal" : ""; a.hidden = false; clearTimeout(avisoT); avisoT = setTimeout(() => (a.hidden = true), mal ? 7000 : 3500); }
   async function api(ruta, cuerpo, crudo) {
@@ -93,7 +93,7 @@
   function entrar(msg) {
     $("cab").hidden = $("nav").hidden = true;
     app.innerHTML = `<form class="pila" id="fEntrar"><div><h1>Entregas</h1><p class="mut">Escribe la contraseña que te dieron.</p></div><input type="text" name="username" value="repartidor" autocomplete="username" hidden><label>Contraseña<input type="password" id="clave" autocomplete="current-password" required></label><p class="err" id="eErr" role="alert">${esc(msg || "")}</p><button class="btn pri">Entrar</button></form>`;
-    $("fEntrar").onsubmit = async (e) => { e.preventDefault(); const b = e.target.querySelector("button"); b.disabled = true; try { token = (await api("/entrar", { clave: $("clave").value })).token; p("token", token); app.innerHTML = '<p class="nada">Cargando tus entregas…</p>'; await traer(); subir(); } catch (x) { $("eErr").textContent = x.message; b.disabled = false; } };
+    $("fEntrar").onsubmit = async (e) => { e.preventDefault(); const b = e.target.querySelector("button"); b.disabled = true; try { token = (await api("/entrar", { clave: $("clave").value })).token; p("token", token); app.innerHTML = '<p class="nada">Cargando tus entregas…</p>'; await traer(); subir(); avisos().then(() => { if (R && !pant && !tablero) pintar(); }); } catch (x) { $("eErr").textContent = x.message; b.disabled = false; } };
   }
   // Millas del carro: foto → el número sale solo → confirma
   function pantMillas(cual, dia) {
@@ -133,17 +133,66 @@
     return mandar() + `<section class="card"><h1>${hechas().length ? "Entregas terminadas" : "No hay entregas por ahora"}</h1><p class="mut">${falta ? "Antes de irte a casa, manda las fotos al grupo y luego anota las millas del carro." : "Si entra una orden nueva, aparece aquí sola. Tu turno es hasta las " + hora(R.horario[1]) + "."}</p>${R.taller && hechas().length ? `<a class="btn" target="_blank" rel="noopener" href="${mapa(R.taller)}">Volver al taller en Google Maps</a>` : ""}<button class="btn pri" type="button" data-a="cerrar">Terminar turno</button></section>` + sinUbicar(plan);
   }
   function parada(o, n, total) {
-    const t = tel(o.tel), quien = o.recibe || o.cliente, nom = R.nombre || "el repartidor", yendo = o.estado === "en_camino";
-    const es = `Hola${quien ? " " + quien.split(" ")[0] : ""}, soy ${nom} de ${o.empresa}. Voy en camino con una entrega para ti${o.llega ? "; llego más o menos a las " + hora(o.llega) : ""}.`, en = `Hi${quien ? " " + quien.split(" ")[0] : ""}, this is ${R.nombre || "the driver"} from ${o.empresa}. I'm on my way with a delivery for you${o.llega ? ", arriving around " + hora(o.llega) : ""}.`;
+    const quien = o.recibe || o.cliente, yendo = o.estado === "en_camino";
     return `<section class="card"><div class="fila"><span class="sello ok">Entrega ${n} de ${total}</span>${sello(o)}</div>
       <div><h1>${esc(quien || "Cliente")}</h1><p class="mut">Orden ${esc(o.no || "sin número")} · ${esc(cuandoPide(o))}</p></div>
       <p><b>${esc(o.producto || "Flores")}</b>${o.extras.length ? "<br>" + esc(o.extras.join(", ")) : ""}</p>
       ${o.saldo > 0 ? `<p class="cobrar">COBRAR ${plata(o.saldo)} antes de entregar</p>` : ""}
       ${o.aprox ? '<p class="nota mal">El mapa no encontró la dirección exacta. Llama antes de salir para confirmarla.</p>' : ""}
-      ${yendo ? `<a class="dir" target="_blank" rel="noopener" href="${mapa(o.direccion)}">${esc(o.direccion)}<small>Abrir en Google Maps</small></a>` : `<p><b>${esc(o.direccion)}</b><br><span class="mut">${o.millas != null ? o.millas + " millas" : ""}${o.llega != null ? " · llegas a las " + hora(o.llega) : ""}</span></p><a class="btn pri" target="_blank" rel="noopener" data-iniciar="${esc(o.id)}" href="${mapa(o.direccion)}">Iniciar delivery</a><p class="mut ch">Se abre Google Maps con la dirección. Cuando llegues, vuelve aquí.</p>`}
-      ${yendo ? `${t ? `<div class="dos"><a class="btn sm" href="tel:+${t}">📞 Llamar</a><a class="btn sm" target="_blank" rel="noopener" href="https://wa.me/${t}?text=${encodeURIComponent(es)}">WhatsApp</a></div><details><summary>Avisar por mensaje de texto</summary><div class="dos"><a class="btn sm" href="sms:+${t}?&body=${encodeURIComponent(es)}">En español</a><a class="btn sm" href="sms:+${t}?&body=${encodeURIComponent(en)}">In English</a></div></details>` : '<p class="nota">Esta orden no tiene teléfono. Si hay algún problema, llama a la oficina.</p>'}
-      <h2>Al llegar</h2><ol class="pasos">${R.instrucciones.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>
-      <button class="btn ok" type="button" data-a="entregar" data-id="${esc(o.id)}">Ya entregué</button><button class="btn lnk" type="button" data-a="fallo" data-id="${esc(o.id)}">No pude entregar</button>` : ""}</section>`;
+      ${yendo ? `<a class="dir" target="_blank" rel="noopener" href="${mapa(o.direccion)}">${esc(o.direccion)}<small>Abrir en Google Maps</small></a>` : `<p><b>${esc(o.direccion)}</b><br><span class="mut">${o.millas != null ? o.millas + " millas" : ""}${o.llega != null ? " · llegas a las " + hora(o.llega) : ""}</span></p>${avisar1(o)}<a class="btn pri" target="_blank" rel="noopener" data-iniciar="${esc(o.id)}" href="${mapa(o.direccion)}">Iniciar delivery</a><p class="mut ch">Se abre Google Maps con la dirección. Cuando llegues, vuelve aquí.</p>`}
+      ${yendo ? `
+      ${avisar1(o)}<h2>Al llegar</h2><ol class="pasos">${R.instrucciones.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>
+      <button class="btn ok" type="button" data-a="entregar" data-id="${esc(o.id)}">Ya entregué</button><button class="btn lnk" type="button" data-a="fallo" data-id="${esc(o.id)}">No pude entregar</button>` : ""}<button class="btn sm" type="button" data-a="problema" data-id="${esc(o.id)}">⚠️ Tengo un problema</button></section>`;
+  }
+  // Mensajes ya escritos con los datos de la orden. Al que compró se le cuenta de su orden; a quien recibe no se le dice qué es, por si es sorpresa.
+  function avisar1(o) {
+    const c = tel(o.telCliente), r = tel(o.tel), otro = r && r !== c, nom = (s) => (s ? " " + s.split(" ")[0] : "");
+    if (!c && !r) return '<p class="nota mal">Esta orden no tiene celular. Si hay algún problema, toca «Tengo un problema».</p>';
+    const falta = o.min == null ? 0 : Math.max(5, Math.ceil((o.min - (o.estado === "en_camino" && o.salio ? (Date.now() - o.salio) / 60000 : 0)) / 5) * 5);
+    const para = o.recibe && o.cliente && o.recibe !== o.cliente, prod = o.producto ? ` (${o.producto})` : "", n = o.no ? " #" + o.no : "";
+    const cEs = `Hola${nom(o.cliente)} 🌹, te escribimos de ${o.empresa}. Tu orden${n}${prod} ya va en camino${para ? " para " + o.recibe : ""}. ${falta ? `Llegamos en aproximadamente ${falta} minutos, para que estés pendiente.` : "Llegamos en un rato, para que estés pendiente."}${o.saldo > 0 ? ` Queda un saldo de ${plata(o.saldo)} por pagar.` : ""}`;
+    const cEn = `Hi${nom(o.cliente)} 🌹, this is ${o.empresa}. Your order${n}${prod} is on its way${para ? " to " + o.recibe : ""}. ${falta ? `We should arrive in about ${falta} minutes.` : "We should arrive soon."}${o.saldo > 0 ? ` There is a balance of ${plata(o.saldo)} due.` : ""}`;
+    const rEs = `Hola${nom(o.recibe)}, te escribimos de ${o.empresa}. Vamos en camino con una entrega para ti. ${falta ? `Llegamos en aproximadamente ${falta} minutos, para que estés pendiente.` : "Llegamos en un rato."}`, rEn = `Hi${nom(o.recibe)}, this is ${o.empresa}. We're on our way with a delivery for you${falta ? `, arriving in about ${falta} minutes` : ""}.`;
+    const wa = (t, m, txt, clase = "btn sm") => `<a class="${clase}" target="_blank" rel="noopener" data-avisado="${esc(o.id)}" href="https://wa.me/${t}?text=${encodeURIComponent(m)}">${txt}</a>`, ll = (t, txt) => `<a class="btn sm" href="tel:+${t}">📞 ${txt}</a>`;
+    const ya = avisados[o.id];
+    return `<div class="pila">${c ? wa(c, cEs, ya ? "Avisarle otra vez al cliente" : "💬 Avisarle al cliente por WhatsApp", ya ? "btn sm" : "btn ok") : wa(r, rEs, "💬 Avisarle por WhatsApp", ya ? "btn sm" : "btn ok")}${ya ? `<p class="mut ch">✓ Mensaje abierto a las ${horaT(ya)}</p>` : ""}
+      <div class="${c && otro ? "dos" : ""}">${c ? ll(c, "Llamar al cliente") : ""}${otro || !c ? ll(r, "Llamar a quien recibe") : ""}</div>
+      <details><summary>${otro && c ? "Escribirle a quien recibe, o en inglés" : "En inglés"}</summary><div class="pila">${otro && c ? wa(r, rEs, "A quien recibe") : ""}${c ? wa(c, cEn, "Al cliente, en inglés") : ""}${otro || !c ? wa(r, rEn, "A quien recibe, en inglés") : ""}</div></details></div>`;
+  }
+  // Avisos al celular con el portal cerrado. En iPhone solo existen si el portal está en la pantalla de inicio.
+  const puedeAvisos = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window, esIphone = /iPhone|iPad/.test(navigator.userAgent);
+  let conAvisos = true;
+  const de64 = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+  async function avisos(pedir) {
+    if (!puedeAvisos) { conAvisos = false; return; }
+    try {
+      if (pedir && (await Notification.requestPermission()) !== "granted") { avisar("Los avisos quedaron bloqueados. Actívalos en los ajustes del celular.", true); return; }
+      if (Notification.permission !== "granted") { conAvisos = false; return; }
+      await navigator.serviceWorker.register("/repartidor/sw.js"); const reg = await navigator.serviceWorker.ready, { llave } = await api("/avisos/llave");
+      let s = await reg.pushManager.getSubscription(); const igual = s && s.options.applicationServerKey && btoa(String.fromCharCode(...new Uint8Array(s.options.applicationServerKey))) === btoa(String.fromCharCode(...de64(llave)));
+      if (s && !igual) { await s.unsubscribe(); s = null; }
+      if (!s) s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: de64(llave) });
+      await api("/avisos/alta", { sub: s.toJSON(), prueba: !!pedir }); conAvisos = true; if (pedir) avisar("Avisos activados.");
+    } catch (e) { conAvisos = !!e.red && conAvisos; if (pedir) avisar(e.red ? e.message : "No se pudieron activar los avisos en este celular.", true); }
+  }
+  const pideAvisos = () => (conAvisos ? "" : puedeAvisos ? '<section class="card"><h2>🔔 Activa los avisos</h2><p class="mut">Te avisamos cuántos deliveries tienes y cuándo salir, aunque el portal esté cerrado.</p><button class="btn pri" type="button" data-a="avisos">Activar avisos</button></section>' : esIphone ? '<section class="card"><h2>🔔 Para recibir avisos</h2><ol class="pasos"><li>En Safari, toca el botón de compartir (el cuadro con la flecha).</li><li>Escoge <b>Agregar a inicio</b>.</li><li>Abre <b>Entregas</b> desde tu pantalla de inicio y toca <b>Activar avisos</b>.</li></ol></section>' : "");
+  // Lo primero que ve: cuántas tiene y si ya tiene que salir
+  function resumen() {
+    const act = R.activa ? R.activa.paradas.map(conCola).filter((o) => !o.anulada && ["pendiente", "en_camino"].includes(o.estado)) : [], v = R.plan.viajes[0], faltan = act.length + R.plan.viajes.reduce((n, x) => n + x.paradas.length, 0) + R.plan.sin.length, bien = hechas().filter((o) => o.estado === "entregada").length;
+    if (R.turno && R.turno.fin) return "";
+    const min = v && !act.length ? v.sale - R.ahora : null, tarde = v && !act.length ? Math.max(...v.paradas.map((x) => x.tarde || 0)) : 0;
+    return `<p class="nota ${min != null && (min <= 10 || tarde > 2) ? "mal" : ""}"><b>${faltan ? `Hoy ${bien ? "te quedan" : "tienes"} ${plural(faltan, "delivery", "deliveries")}.` : bien ? "Ya terminaste los deliveries de hoy." : "Hoy no tienes deliveries por ahora."}</b>${bien ? ` Llevas ${plural(bien, "hecho", "hechos")}.` : ""}${min == null ? "" : tarde > 2 ? ` ¡Apura! Vas ${tarde} minutos tarde: sal ya.` : min <= 1 ? " ¡Apura! Ya es hora de salir." : min <= 10 ? ` ¡Apura! Sales en ${min} minutos.` : ` Sales a las ${hora(v.sale)}.`}</p>`;
+  }
+  // A quién llamar según la empresa de la orden
+  const contactos = (m, texto) => { const xs = (R.contactos || {})[m] || []; return xs.length ? xs.map((c) => `<div class="pila"><b>${esc(c.nombre)}</b><div class="dos"><a class="btn sm" href="tel:+${tel(c.tel)}">📞 Llamar</a><a class="btn sm" target="_blank" rel="noopener" href="https://wa.me/${tel(c.tel)}?text=${encodeURIComponent(texto)}">💬 WhatsApp</a></div></div>`).join("") : '<p class="nota mal">Falta poner el teléfono. Llama a la oficina.</p>'; };
+  function pantProblema() {
+    const o = pant.o; return `<section class="card"><h1>¿Tienes un problema?</h1><p>Esta orden es de <b>${esc(o.empresa)}</b>. Comunícate con ${((R.contactos || {})[o.marca] || []).map((c) => esc(c.nombre)).join(" o ") || "la oficina"}.</p>${contactos(o.marca, `Hola, tengo un problema con la orden #${o.no} de ${o.empresa} (${o.recibe || o.cliente}, ${o.direccion}): `)}<button class="btn lnk" type="button" data-a="volver">Volver</button></section>`;
+  }
+  const pantGasolina = () => `<section class="card"><h1>⛽ Gasolina</h1><p>Avisa y te dan <b>${plata(R.gasolina.monto)}</b> para tanquear. ¿Para cuándo la necesitas?</p>${["Ahora mismo", "Hoy más tarde", "Para mañana"].map((x) => `<button class="btn" type="button" data-gas="${x}">${x}</button>`).join("")}<button class="btn lnk" type="button" data-a="volver">Volver</button></section>`;
+  function gasolina() {
+    const G = R.gasolina; if (!G) return ""; const u = G.ultima, enCola = cola.some((c) => c.ruta === "/gasolina");
+    if (enCola || (u && !u.dada)) return `<section class="card"><h2>⛽ Gasolina pedida</h2><p class="mut">${u && u.cuando ? esc(u.cuando) + ". " : ""}Ya sale en la oficina. Para que te respondan más rápido, escríbeles:</p>${contactos("abba", `Hola, necesito gasolina para el carro${u && u.cuando ? " (" + u.cuando.toLowerCase() + ")" : ""}. Son ${plata(G.monto)}.`)}</section>`;
+    return `${u ? `<p class="nota">⛽ Te dieron ${plata(u.monto)} para gasolina a las ${horaT(u.dada)}.</p>` : ""}<button class="btn sm" type="button" data-a="gasolina">⛽ Necesito gasolina</button>`;
   }
   function mandar() {
     const xs = porMandar(); if (!xs.length) return "";
@@ -160,7 +209,7 @@
   }
   const pantFallo = () => `<section class="card"><h1>¿Qué pasó?</h1><p class="mut">Esta orden vuelve a la oficina para reprogramarla. Trae las flores de regreso.</p>${["No había nadie", "No contesta el teléfono", "La dirección está mal", "No la quiso recibir", "No pagó"].map((m) => `<button class="btn" type="button" data-motivo="${m}">${m}</button>`).join("")}<label>Otra cosa<input type="text" id="otro" maxlength="180"></label><button class="btn" type="button" data-a="otro">Guardar</button><button class="btn lnk" type="button" data-a="volver">Volver</button></section>`;
   const pantHechas = () => { const xs = hechas(); return mandar() + (xs.length ? `<section class="card"><h2>Hechas hoy</h2><ol class="par">${xs.map((o) => `<li><span class="num ${o.estado === "entregada" ? "ok" : "mal"}">${o.estado === "entregada" ? "✓" : "✕"}</span><div><b>${esc(o.recibe || o.cliente)}</b> · ${horaT(o.fin)}<div class="mut ch">${esc(o.empresa)} · orden ${esc(o.no)}<br>${o.estado === "entregada" ? (o.recibio ? "Recibió " + esc(o.recibio) : "Entregada") + (o.sinFoto ? " · sin foto" : "") : "No se entregó: " + esc(o.motivo)}</div></div></li>`).join("")}</ol></section>` : '<p class="nada">Aquí salen las entregas que vayas terminando.</p>'); };
-  const pantAyuda = () => `<section class="card"><h1>Tu día, paso a paso</h1><ol class="pasos"><li>Al recibir el carro, toma la foto de las millas.</li><li>Sube al carro lo que dice la lista y sal a la hora que marca.</li><li>Toca <b>Iniciar delivery</b>: se abre Google Maps con la dirección.</li><li>Entrega, toma la foto y toca <b>Ya entregué</b>.</li><li>Manda la foto al grupo antes de seguir.</li><li>Al terminar, toma otra vez la foto de las millas.</li></ol></section><section class="card"><h2>Al entregar</h2><ol class="pasos">${R.instrucciones.map((x) => `<li>${esc(x)}</li>`).join("")}</ol></section><section class="card"><p class="mut">Tu turno es de ${hora(R.horario[0])} a ${hora(R.horario[1])}. Si te quedas sin señal, sigue normal: todo se guarda y sube solo.</p><button class="btn" type="button" data-a="salir">Salir de la cuenta</button></section>`;
+  const pantAyuda = () => `<section class="card"><h1>Tu día, paso a paso</h1><ol class="pasos"><li>Al recibir el carro, toma la foto de las millas.</li><li>Sube al carro lo que dice la lista y sal a la hora que marca.</li><li>Avísale al cliente por WhatsApp: el mensaje ya sale escrito.</li><li>Toca <b>Iniciar delivery</b>: se abre Google Maps con la dirección.</li><li>Entrega, toma la foto y toca <b>Ya entregué</b>.</li><li>Manda la foto al grupo antes de seguir.</li><li>Al terminar, toma otra vez la foto de las millas.</li></ol></section><section class="card"><h2>Al entregar</h2><ol class="pasos">${R.instrucciones.map((x) => `<li>${esc(x)}</li>`).join("")}</ol></section><section class="card"><h2>Si hay un problema con una orden de Gaby Flowers</h2>${contactos("gaby", "Hola, tengo un problema con una entrega de Gaby Flowers: ")}</section><section class="card"><h2>Si es de ABBA Roses</h2>${contactos("abba", "Hola, tengo un problema con una entrega de ABBA Roses: ")}</section><section class="card"><p class="mut">Tu turno es de ${hora(R.horario[0])} a ${hora(R.horario[1])}. Si te quedas sin señal, sigue normal: todo se guarda y sube solo.</p><button class="btn" type="button" data-a="salir">Salir de la cuenta</button></section>`;
 
   function pintar() {
     if (!token) return entrar(R ? "Entra otra vez para seguir." : "");
@@ -168,7 +217,7 @@
     $("cab").hidden = false; $("nav").hidden = !!pant; senal();
     $("cabT").textContent = R.nombre ? "Hola, " + R.nombre : "Entregas"; $("cabS").textContent = fecha(R.hoy);
     document.querySelectorAll("#nav button").forEach((b) => (b.dataset.ir === tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
-    app.innerHTML = (R.plan.aviso ? `<p class="nota mal">${esc(R.plan.aviso)}</p>` : "") + (pant ? (pant.tipo === "entregar" ? pantEntregar() : pantFallo()) : tab === "manana" ? `<section><h1>Mañana</h1>${R.manana.viajes.length ? R.manana.viajes.map(ruta).join("") : '<p class="nada">Todavía no hay entregas para mañana.</p>'}</section>` + sinUbicar(R.manana) : tab === "hechas" ? pantHechas() : tab === "ayuda" ? pantAyuda() : pantHoy())
+    app.innerHTML = (R.plan.aviso ? `<p class="nota mal">${esc(R.plan.aviso)}</p>` : "") + (pant ? ({ entregar: pantEntregar, fallo: pantFallo, problema: pantProblema, gasolina: pantGasolina })[pant.tipo]() : tab === "manana" ? `<section><h1>Mañana</h1>${R.manana.viajes.length ? R.manana.viajes.map(ruta).join("") : '<p class="nada">Todavía no hay entregas para mañana.</p>'}</section>` + sinUbicar(R.manana) : tab === "hechas" ? pantHechas() : tab === "ayuda" ? pantAyuda() : resumen() + pantHoy() + pideAvisos() + (R.turno && !R.turno.fin && !tablero ? gasolina() : ""))
       + (R.google ? "" : '<footer>Distancias: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">reportar error del mapa</a></footer>');
     ponerFotos();
   }
@@ -208,6 +257,11 @@
     const b = e.target.closest("button,a"); if (!b) return; const d = b.dataset;
     if (d.ir) { tab = d.ir; pintar(); scrollTo(0, 0); }
     else if (d.iniciar) { hacer([{ ruta: "/parada/iniciar", cuerpo: { id: d.iniciar } }]).then(pintar); } // el enlace abre Google Maps por su cuenta
+    else if (d.avisado) { avisados = { ...Object.fromEntries(Object.entries(avisados).filter(([, t]) => Date.now() - t < 2 * 864e5)), [d.avisado]: Date.now() }; p("avisados", JSON.stringify(avisados)); setTimeout(pintar, 400); } // el enlace abre WhatsApp
+    else if (d.gas) { pant = null; await hacer([{ ruta: "/gasolina", cuerpo: { cuando: d.gas } }]); avisar("Listo, ya avisaste."); pintar(); }
+    else if (d.a === "avisos") { b.disabled = true; await avisos(true); pintar(); }
+    else if (d.a === "gasolina") { pant = { tipo: "gasolina" }; pintar(); scrollTo(0, 0); }
+    else if (d.a === "problema") { pant = { tipo: "problema", o: buscar(d.id) }; pintar(); scrollTo(0, 0); }
     else if (d.sel) { sel = d.sel; pintar(); scrollTo(0, 0); }
     else if (d.mandar) mandarFoto(d.mandar);
     else if (d.yamande) yaMande(d.yamande);
@@ -222,7 +276,7 @@
     else if (d.a === "listo") terminar(); else if (d.a === "sinFoto") terminar(true);
     else if (d.a === "recargar") traer();
     else if (d.a === "empezar") { b.disabled = true; try { await api("/viaje/empezar", { ids: R.plan.viajes[0].paradas.map((x) => x.id) }); cargado = {}; } catch (x) { avisar(x.message, true); } await traer(); scrollTo(0, 0); }
-    else if (d.a === "salir") { if (cola.length) return avisar("Espera a que suba lo pendiente antes de salir.", true); token = R = null; p("token", null); p("ruta", null); pintar(); }
+    else if (d.a === "salir") { if (cola.length) return avisar("Espera a que suba lo pendiente antes de salir.", true); try { const s = await (await navigator.serviceWorker.getRegistration("/repartidor/")).pushManager.getSubscription(); await api("/avisos/baja", { endpoint: s.endpoint }); await s.unsubscribe(); } catch (x) {} token = R = null; p("token", null); p("ruta", null); pintar(); }
   });
   document.addEventListener("change", async (e) => {
     const i = e.target;
@@ -239,5 +293,5 @@
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { subir(); traer(); } });
   setInterval(() => { if (document.hidden) return; if (cola.length) subir(); else traer(); }, 45000);
 
-  (async () => { try { cola = await tienda("readonly", (s) => s.getAll()); } catch (e) {} pintar(); if (token) { await traer(); subir(); } })();
+  (async () => { try { cola = await tienda("readonly", (s) => s.getAll()); } catch (e) {} pintar(); if (token) { await traer(); subir(); await avisos(); if (R && !pant && !tablero) pintar(); } })();
 })();

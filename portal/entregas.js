@@ -38,20 +38,31 @@
     });
     return `<div class="row due"><div class="main" style="display:grid;gap:8px"><div class="t" style="white-space:normal">${dia(v.dia, A.hoy)}: dos entregas a ${v.separacion} millas una de la otra</div><div class="s" style="white-space:normal">${uno(v.a)}<br>${uno(v.b)}</div>${v.ahorro ? `<div class="s">Si salen juntas se ahorran unas ${v.ahorro} millas.</div>` : ""}${ops.join("")}</div></div>`;
   }
+  let diaVisto = "";
   function agendaHtml(A, consulta) {
-    const dias = [...new Set(A.ordenes.map((o) => o.dia))];
     const fila = (o) => {
       const d = A.dias[o.dia] || { viajes: [], sin: [] }, vi = d.viajes.findIndex((v) => v.paradas.some((p) => p.id === o.id)), p = vi >= 0 ? d.viajes[vi].paradas.find((x) => x.id === o.id) : null, mia = A.marcas.includes(o.marca);
       const est = o.estado === "en_camino" ? '<span class="pill on">En camino</span>' : d.sin.includes(o.id) ? '<span class="pill bad">Falta la dirección</span>' : p ? `<span class="pill">Ruta ${vi + 1} · llega ${hora(p.llega)}</span>${p.tarde > 2 ? ` <span class="pill bad">${p.tarde} min tarde</span>` : ""}${p.fuera ? ' <span class="pill bad">Fuera del turno</span>' : ""}` : "";
       return `<div class="row"><div class="main"><div class="t" style="white-space:normal">${o.hora == null ? "Sin hora" : (o.desde != null ? hora(o.desde) + " a " : "") + hora(o.hora)} · ${esc([o.zona, o.zip].filter(Boolean).join(" ") || "zona sin confirmar")}</div><div class="s" style="white-space:normal">${sello(o.marca)} #${esc(o.no || "s/n")} ${est}</div></div>${mia && o.marca === "gaby" && o.estado === "pendiente" ? `<div class="acts"><button class="btn sm" type="button" data-ehora="${esc(o.id)}">Cambiar hora</button></div>` : ""}</div>`;
     };
+    // calendario: un día a la vez, hora por hora, con las entregas de las dos empresas
+    const porHoras = () => {
+      const semana = Array.from({ length: 8 }, (_, i) => sumar(A.hoy, i)), d = semana.includes(diaVisto) ? diaVisto : A.hoy, os = A.ordenes.filter((o) => o.dia === d), rutas = (A.dias[d] || { viajes: [] }).viajes, horas = new Map();
+      for (let h = Math.floor(A.horario[0] / 60); h * 60 <= A.horario[1]; h++) horas.set(h, []);
+      os.filter((o) => o.hora != null).forEach((o) => { const h = Math.floor(o.hora / 60); horas.set(h, [...(horas.get(h) || []), o]); });
+      const sin = os.filter((o) => o.hora == null);
+      return `<h3 style="margin:0">Hora por hora</h3><div class="chips">${semana.map((x) => { const n = A.ordenes.filter((o) => o.dia === x).length; return `<button class="chip" type="button" data-edia="${x}" aria-pressed="${x === d}">${dia(x, A.hoy)}${n ? ` · <b>${n}</b>` : ""}</button>`; }).join("")}</div>
+      <div><b>${corto(d)}</b> <span class="muted">· ${plural(os.length, "entrega", "entregas")} · ${plural(rutas.length, "ruta", "rutas")}${rutas[0] ? " · primera salida " + hora(rutas[0].sale) : ""}</span></div>
+      <div style="display:grid">${[...horas].sort((x, y) => x[0] - y[0]).map(([h, xs]) => `<div style="display:grid;grid-template-columns:74px minmax(0,1fr);gap:8px;padding:8px 0;border-top:1px solid var(--line);align-items:start"><b>${hora(h * 60)}</b>${xs.length ? `<div class="list">${xs.map(fila).join("")}</div>` : '<span class="muted">Libre</span>'}</div>`).join("")}</div>${sin.length ? `<b>Sin hora todavía</b><div class="list">${sin.map(fila).join("")}</div>` : ""}`;
+    };
     return `${A.avisos.length ? `<h3 style="margin:0">Se pueden juntar</h3><div class="list">${A.avisos.map((v) => aviso(v, A)).join("")}</div>` : ""}
       <form class="f" data-econsulta><div class="fld"><label for="ecZ">¿Delivery nuevo? ZIP o dirección</label><input id="ecZ" name="zona" required placeholder="33166" autocomplete="off"></div><div class="fld"><label for="ecD">Día</label><input id="ecD" name="dia" type="date" required min="${A.hoy}" value="${A.hoy}"></div><div style="align-self:end"><button class="btn pri" type="submit">Ver la mejor hora</button></div></form><div data-econres>${consulta || ""}</div>
-      ${dias.map((d) => `<h3 style="margin:0">${dia(d, A.hoy)} <span class="muted" style="font-weight:400">· ${plural(A.ordenes.filter((o) => o.dia === d).length, "entrega", "entregas")} · ${plural((A.dias[d] || { viajes: [] }).viajes.length, "ruta", "rutas")}</span></h3><div class="list">${A.ordenes.filter((o) => o.dia === d).map(fila).join("")}</div>`).join("") || '<div class="empty">No hay entregas en los próximos 7 días.</div>'}
+      ${porHoras()}
       <p class="muted" style="margin:0;font-size:.85rem">El repartidor trabaja de ${hora(A.horario[0])} a ${hora(A.horario[1])}, hora de Miami.</p>`;
   }
-  async function accionAgenda(t, recargar) {
+  async function accionAgenda(t, recargar, pintar) {
     const d = t.dataset;
+    if (d.edia) { diaVisto = d.edia; pintar(); return true; }
     if (d.ecopia) { copiar(mensajes[d.ecopia] || ""); return true; }
     const id = d.emover || d.ehora; if (!id) return false;
     const h = d.emover ? d.h : prompt("¿A qué hora queda? Por ejemplo: 4:00 pm"); if (!h) return true;
@@ -67,19 +78,71 @@
     out.innerHTML = h; b.disabled = false; return h;
   }
 
+  // ---------------------------------------------------------------- calendario por horas al hacer la orden
+  // Las hojas de orden traen un hueco [data-ecal]; aquí se llena con el día por horas de las dos empresas.
+  const dias = new Map(); // respuestas del servidor, para volver a pintar sin esperar
+  let calPausa = 0;
+  function datosOrden(f) {
+    const q = (...s) => { for (const x of s) { const e = f.querySelector(x); if (e) return e; } return null; }, v = (e) => (e ? e.value.trim() : "");
+    const fecha = q('[data-k="fecha"]', 'input[type="date"][id$="Del"]'), hr = q('[data-k="hora"]', 'input[id$="Hora"]'), dir = q('[data-k="direccion"]', 'input[id$="Dir"]'), cobra = q('input[id$="DelAmt"]');
+    if (!fecha || !hr || !dir || v(q('[data-k="ciudad"]')) === "houston") return null;
+    if (!dir.dataset.k && !v(dir) && !Number(v(cobra))) return null; // en “Subir orden”, solo si lleva delivery
+    const m = v(q('[data-k="brand"]', 'select[id$="Brand"]')), t = v(dir), zip = (t.match(/\b3[234]\d{3}\b(?!.*\b3[234]\d{3}\b)/) || [""])[0];
+    const mi = q('[data-k="millas"]', 'input[id$="Mi"]');
+    return { hr, mi, dia: v(fecha), hora: v(hr), marca: /gaby/i.test(m) ? "gaby" : /abba/i.test(m) || !m ? "abba" : "", zona: document.activeElement === dir ? zip : t.length > 7 ? t : zip }; // mientras escriben, basta el ZIP
+  }
+  const conQuien = (h) => h.con.map((c) => `${esc(c.empresa)} #${esc(c.no || "s/n")}${c.zona ? ` (${esc(c.zona)})` : ""}`).join(" y ");
+  function calendarioHtml(r) {
+    const el = r.elegida, su = r.sugerida, filas = new Map(), fila = (h) => { const k = Math.floor(h / 60); if (!filas.has(k)) filas.set(k, { os: [], h: null }); return filas.get(k); };
+    for (let h = Math.ceil(r.horario[0] / 60) * 60; h <= r.horario[1]; h += 60) fila(h);
+    r.ordenes.filter((o) => o.hora != null).forEach((o) => fila(o.hora).os.push(o)); r.horas.forEach((h) => { fila(h.hora).h = h; });
+    const sin = r.ordenes.filter((o) => o.hora == null), mejor = r.mejores[0];
+    const una = (o) => `<span style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap">${sello(o.marca)} <span>#${esc(o.no || "s/n")} ${esc([o.zona, o.zip].filter(Boolean).join(" "))}${o.hora != null && o.hora % 60 ? " · " + hora(o.hora) : ""}${o.junta ? ` · <b>ruta ${o.ruta}</b>` : ""}</span></span>`;
+    const nota = !el ? "" : el.hora > r.horario[1] || el.hora < r.horario[0] ? `<b>${hora(el.hora)}</b> está fuera del turno del repartidor (${hora(r.horario[0])} a ${hora(r.horario[1])}).`
+      : el.tarde > 2 ? `A las <b>${hora(el.hora)}</b> el repartidor no alcanza a llegar a tiempo a todas. Escoge otra hora.`
+      : el.con.length ? `✅ A las <b>${hora(el.hora)}</b> se une sola a la ruta con ${conQuien(el)}.`
+      : `A las <b>${hora(el.hora)}</b> sale en un viaje aparte.${su ? ` <b>Aviso:</b> si el cliente puede a las <b>${hora(su.hora)}</b>, sale junta con ${conQuien(su)} y se ahorran unas ${Math.round(el.extra - su.extra)} millas.` : ""}`;
+    return `<div style="border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;grid-template-columns:minmax(0,1fr);gap:8px"><div><b>🚚 Deliveries del ${corto(r.dia)}</b> <span class="muted">· Gaby Flowers y ABBA Roses · toca una hora para ponerla</span></div>
+      ${nota ? `<div style="background:var(${el.tarde > 2 || su ? "--warn-soft" : el.con.length ? "--ok-soft" : "--sunk"});border-radius:10px;padding:10px" role="status">${nota}</div>` : r.zona ? "" : '<div class="muted" style="font-size:.88rem">Pon la dirección con su ZIP y aquí sale qué hora conviene.</div>'}
+      ${r.millas != null ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span>Según el mapa son <b>${r.millas} millas</b> de ida: Gaby le paga <b>${money(r.millas * r.tarifa)}</b> a ABBA.</span><button class="btn sm" type="button" data-ecalmi="${r.millas}">Poner ${r.millas} millas</button></div>` : ""}
+      <div style="display:grid;gap:4px">${[...filas].sort((x, y) => x[0] - y[0]).map(([k, f]) => {
+        const m = k * 60, ya = m < r.desde && !f.h, fuera = m > r.horario[1] || m + 59 < r.horario[0], act = r.pedida != null && Math.floor(r.pedida / 60) === k, h = f.h;
+        const est = ya || fuera ? "" : !h ? "" : h.tarde > 2 ? '<span class="pill bad">No alcanza</span>' : h.con.length ? `<span class="pill on">${mejor && h.hora === mejor.hora ? "✅ Mejor hora" : "Se une a la ruta"}</span>` : '<span class="pill">Viaje aparte</span>';
+        return `<button type="button" data-ecalh="${hora(m)}" ${ya || fuera ? "disabled" : ""} aria-pressed="${act}" style="display:grid;grid-template-columns:74px minmax(0,1fr);gap:8px;align-items:center;text-align:left;width:100%;padding:8px 10px;border-radius:9px;border:${act ? "2px solid var(--accent)" : "1px solid var(--line)"};background:${f.os.length ? "var(--sunk)" : "var(--surface)"};color:inherit;font:inherit;font-size:.9rem;${ya || fuera ? "opacity:.55" : "cursor:pointer"}"><b>${hora(m)}</b><span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:space-between"><span style="display:grid;gap:4px;min-width:0">${f.os.map(una).join("") || '<span class="muted">Libre</span>'}</span>${est}</span></button>`;
+      }).join("")}</div>${sin.length ? `<div class="muted" style="font-size:.88rem;display:grid;gap:4px"><b>Sin hora todavía</b>${sin.map(una).join("")}</div>` : ""}</div>`;
+  }
+  function calendario() {
+    document.querySelectorAll("[data-ecal]").forEach(async (caja) => {
+      const f = caja.closest("form"), d = f && datosOrden(f);
+      if (!d || !d.marca || !/^\d{4}-\d{2}-\d{2}$/.test(d.dia)) { if (caja.innerHTML) caja.innerHTML = ""; caja._k = ""; return; }
+      const k = [d.dia, d.zona, d.hora, d.marca].join("|"), g = dias.get(k), fresco = g && Date.now() - g.t < 60000;
+      if (g && caja._t !== k + g.t) { caja._t = k + g.t; caja.innerHTML = g.html; }
+      if (fresco || document.hidden || Date.now() < calPausa) return;
+      if (caja._k !== k) { caja._k = k; return; } // espera a que dejen de escribir
+      if (caja._pide) return; caja._pide = true;
+      try { const r = await api("/agenda/consulta", { calendario: true, dia: d.dia, zona: d.zona, hora: d.hora, marca: d.marca }); if (dias.size > 60) dias.clear(); dias.set(k, { t: Date.now(), html: calendarioHtml(r) }); }
+      catch (e) { if (e.red) calPausa = Date.now() + 60000; else dias.set(k, { t: Date.now(), html: "" }); } // sin servidor o con un día que ya pasó, la orden se hace igual
+      finally { caja._pide = false; }
+    });
+  }
+  function poner(b) {
+    const d = datosOrden(b.closest("form")), e = d && (b.dataset.ecalh ? d.hr : d.mi); if (!e) return;
+    e.value = b.dataset.ecalh || b.dataset.ecalmi; for (const t of ["input", "change"]) e.dispatchEvent(new Event(t, { bubbles: true }));
+  }
+
   // ---------------------------------------------------------------- portales de los vendedores
   function portal(cfg) {
     const marcas = (cfg.brands || []).filter((b) => /^(gaby flowers|abba roses)$/i.test(b)); if (!marcas.length) return;
     const view = document.getElementById("view"); if (!view) return;
     const caja = document.createElement("div"); caja.className = "wrap"; caja.id = "entregasBox"; caja.hidden = true; view.before(caja);
-    let ids = [], A = null, abierto = false, avisados = "", consulta = "", t = null, ocupado = false;
+    let ids = [], A = null, abierto = innerWidth > 700, avisados = "", consulta = "", t = null, ocupado = false;
     const pintar = () => {
       if (!A || escribiendo(caja)) return;
       // un aviso nuevo abre la agenda una sola vez; después queda como la deje la persona
       const mios = A.avisos.filter((v) => v.mover.some((m) => A.marcas.includes(m.marca))).map((v) => v.a.id + v.b.id).join(); if (mios && mios !== avisados) abierto = true; avisados = mios;
       const n = (d) => A.ordenes.filter((o) => o.dia === d).length;
       caja.hidden = false;
-      caja.innerHTML = `<section class="panel" style="margin-bottom:16px"><details ${abierto ? "open" : ""}><summary style="cursor:pointer"><b>🚚 Agenda de entregas</b> <span class="muted">· hoy ${n(A.hoy)} · mañana ${n(sumar(A.hoy, 1))}</span>${A.avisos.length ? ` <span class="pill warn">${A.avisos.length} para juntar</span>` : ""}</summary><div style="display:grid;gap:14px;margin-top:14px">${agendaHtml(A, consulta)}</div></details></section>`;
+      caja.innerHTML = `<section class="panel" style="margin-bottom:16px"><details ${abierto ? "open" : ""}><summary style="cursor:pointer"><b>🚚 Calendario de deliveries</b> <span class="muted">· hoy ${n(A.hoy)} · mañana ${n(sumar(A.hoy, 1))}</span>${A.avisos.length ? ` <span class="pill warn">${A.avisos.length} para juntar</span>` : ""}</summary><div style="display:grid;gap:14px;margin-top:14px">${agendaHtml(A, consulta)}</div></details></section>`;
       caja.querySelector("details").ontoggle = (e) => { abierto = e.target.open; };
     };
     const cargar = async () => { A = await api("/agenda"); if (Lion.viewing) A.marcas = marcas.map((b) => (/gaby/i.test(b) ? "gaby" : "abba")); pintar(); };
@@ -91,13 +154,15 @@
         await cargar();
       } catch (e) {} finally { ocupado = false; }
     };
-    caja.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) accionAgenda(b, cargar); });
+    caja.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) accionAgenda(b, cargar, pintar); });
     caja.addEventListener("submit", async (e) => { e.preventDefault(); consulta = await consultar(e.target); });
     Lion.db.collection("sales").onSnapshot((s) => {
       ids = s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((x) => !x.delivered && x.status !== "cancelada" && /^(gaby flowers|abba roses)$/i.test(x.brand || "")).sort((a, b) => String(b.deliveryDay || "").localeCompare(String(a.deliveryDay || ""))).slice(0, 300).map((x) => x.id);
       clearTimeout(t); t = setTimeout(sincronizar, 1500);
     }, () => {});
     setInterval(sincronizar, 60000);
+    setInterval(calendario, 500);
+    document.addEventListener("click", (e) => { const b = e.target.closest("[data-ecalh],[data-ecalmi]"); if (b) poner(b); });
   }
 
   // ---------------------------------------------------------------- panel del administrador
@@ -128,7 +193,11 @@
       const semana = (s) => {
         cuentas[s.semana] = `Deliveries de Gaby Flowers\nDel ${corto(s.semana)} al ${corto(s.hasta)}\n\n${s.filas.map((f) => `#${f.no} · ${corto(f.dia)} · ${f.millas == null ? "millas por revisar" : `${f.millas} millas · ${money(f.total)}`}`).join("\n")}\n\nTotal: ${s.millas} millas · ${money(s.total)}${s.debe !== s.total ? `\nPendiente: ${money(s.debe)}` : ""}`;
         return `<div style="display:grid;gap:8px"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><b>${corto(s.semana)} a ${corto(s.hasta)}</b> ${s.debe ? `<span class="pill warn">Debe ${money(s.debe)}</span>` : '<span class="pill on">Pagada</span>'}${s.revisar ? `<span class="pill bad">${s.revisar} por revisar</span>` : ""}<button class="btn sm" type="button" data-copiac="${s.semana}">Copiar cuenta</button>${s.debe ? `<button class="btn sm ok" type="button" data-pago="${s.semana}">Marcar pagada</button>` : `<button class="btn sm ghost" type="button" data-despago="${s.semana}">Deshacer pago</button>`}</div>
-          <div class="scroll"><table class="t"><thead><tr><th>Orden</th><th>Día</th><th>Dirección</th><th class="r">Millas</th><th class="r">Cobro</th><th></th></tr></thead><tbody>${s.filas.map((f) => `<tr><td>#${esc(f.no)}</td><td>${corto(f.dia)}</td><td>${esc(f.direccion)}</td><td class="r">${f.millas == null ? "—" : (f.aprox ? "≈ " : "") + f.millas}</td><td class="r">${f.total == null ? "—" : money(f.total)}</td><td><button class="btn sm ghost" type="button" data-millas="${esc(f.id)}">Corregir</button></td></tr>`).join("")}<tr style="background:var(--accent-soft)"><td colspan="3"><b>Total</b></td><td class="r"><b>${s.millas}</b></td><td class="r"><b>${money(s.total)}</b></td><td></td></tr></tbody></table></div></div>`;
+          <div class="scroll"><table class="t"><thead><tr><th>Orden</th><th>Día</th><th>Dirección</th><th class="r">Millas</th><th class="r">Cobro</th><th></th></tr></thead><tbody>${s.filas.map((f) => `<tr><td>#${esc(f.no)}</td><td>${corto(f.dia)}</td><td>${esc(f.direccion)}</td><td class="r">${f.millas == null ? "—" : (f.aprox ? "≈ " : "") + f.millas}${f.de === "mapa" ? '<small class="muted" style="display:block">según el mapa</small>' : f.mapa != null && Math.abs(f.mapa - f.millas) > Math.max(1, f.mapa * 0.2) ? `<small style="display:block;color:var(--bad)">el mapa da ${f.mapa}</small>` : ""}</td><td class="r">${f.total == null ? "—" : money(f.total)}</td><td><button class="btn sm ghost" type="button" data-millas="${esc(f.id)}">Corregir</button></td></tr>`).join("")}<tr style="background:var(--accent-soft)"><td colspan="3"><b>Total</b></td><td class="r"><b>${s.millas}</b></td><td class="r"><b>${money(s.total)}</b></td><td></td></tr></tbody></table></div></div>`;
+      };
+      const tablaGas = (xs, a) => {
+        const dadas = xs.filter((x) => x.dada), mes = D.hoy.slice(0, 7), tot = dadas.filter((x) => x.dia.startsWith(mes)).reduce((s, x) => s + x.monto, 0);
+        return `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span>Este mes: <b>${money(tot)}</b></span><button class="btn sm" type="button" data-gasnueva>Anotar ${money(a.gasolina)}</button></div>${dadas.length ? `<div class="scroll"><table class="t"><thead><tr><th>Día</th><th class="r">Monto</th><th></th></tr></thead><tbody>${dadas.map((x) => `<tr><td>${corto(x.dia)}</td><td class="r">${money(x.monto)}</td><td><button class="btn sm ghost" type="button" data-gasborra="${x.id}">Borrar</button></td></tr>`).join("")}</tbody></table></div>` : ""}`;
       };
       const filaTurno = (t) => {
         const k = rec(t), ojo = [t.antes && t.ini.mi - t.antes > 2 && `${num(t.ini.mi - t.antes)} millas entre turnos`, t.fin && k - t.rutas > Math.max(10, t.rutas * 0.25) && `${num(Math.round(k - t.rutas))} millas más que las rutas`, t.ini.leido && t.ini.leido !== t.ini.mi && `en la foto inicial se leyó ${num(t.ini.leido)}`, t.fin && t.fin.leido && t.fin.leido !== t.fin.mi && `en la foto final se leyó ${num(t.fin.leido)}`, t.nota, t.corregido && "corregido por ti"].filter(Boolean);
@@ -136,6 +205,7 @@
       };
       caja.innerHTML = `<section class="panel"><div class="panel-h"><h2>🚚 Entregas</h2><span class="muted"><a href="/repartidor/" target="_blank" rel="noopener">Abrir el portal del repartidor</a></span></div>
         ${faltan.length ? `<div class="banner">Para empezar falta ${faltan.join(" y ")}. Se ponen abajo, en Ajustes.</div>` : D.plan.aviso ? `<div class="banner">${esc(D.plan.aviso)}</div>` : ""}
+        ${(D.gasolina || []).filter((x) => !x.dada).map((x) => `<div class="banner" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span>⛽ El repartidor pide gasolina${x.cuando ? ` (${esc(x.cuando.toLowerCase())})` : ""}: <b>${money(x.monto)}</b></span><button class="btn sm ok" type="button" data-gasdi="${x.id}">Ya se los di</button></div>`).join("")}
         ${D.atrasadas.length ? `<h3 style="margin:0">Quedaron pendientes</h3><div class="list">${D.atrasadas.map((o) => orden({ ...o, falta: o.dia ? "Era para " + corto(o.dia) : "Falta la fecha" })).join("")}</div>` : ""}
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn sm" type="button" data-dia="-1" aria-label="Día anterior">←</button><input type="date" value="${D.dia}" data-fecha aria-label="Día" style="border:1px solid var(--line);border-radius:9px;padding:6px 8px;background:var(--bg)"><button class="btn sm" type="button" data-dia="1" aria-label="Día siguiente">→</button><b>${dia(D.dia, D.hoy)}</b><button class="btn sm ghost" type="button" data-ref>Actualizar</button></div>
         <div class="kv"><div class="stat"><span class="lbl">Entregas</span><b>${vis.filter((o) => o.estado === "entregada").length} de ${vis.length}</b></div><div class="stat"><span class="lbl">Carro</span><b>${turno ? (turno.fin ? num(rec(turno)) + " millas" : "En turno") : "Sin empezar"}</b><span class="muted">${turno ? `${num(turno.ini.mi)}${turno.fin ? " → " + num(turno.fin.mi) : " al empezar"}` : ""}</span></div><div class="stat hl"><span class="lbl">Gaby debe por delivery</span><b>${money(debe)}</b><span class="muted">${money(a.tarifa)} por milla, ${a.modo === "ida" ? "solo ida" : "ida y vuelta"}</span></div></div>
@@ -149,6 +219,7 @@
         ${det("agenda", `Agenda y entregas cercanas${D.agenda.avisos.length ? ` <span class="pill warn">${D.agenda.avisos.length}</span>` : ""}`, agendaHtml({ ...D.agenda, marcas: ["gaby", "abba"] }, consulta), D.agenda.avisos.length > 0)}
         ${det("gaby", "Cuenta de Gaby Flowers por milla", D.cuenta.length ? D.cuenta.map(semana).join("") : '<div class="empty">Cuando el repartidor entregue una orden de Gaby, aparece aquí con sus millas.</div>')}
         ${det("carro", "Millas del carro", D.turnos.length ? `<div class="scroll"><table class="t"><thead><tr><th>Día</th><th class="r">Empezó</th><th class="r">Terminó</th><th class="r">Recorrió</th><th class="r">Según las rutas</th><th>Revisar</th><th></th></tr></thead><tbody>${D.turnos.map(filaTurno).join("")}</tbody></table></div>` : '<div class="empty">Todavía no ha empezado ningún turno.</div>')}
+        ${det("gasolina", "Gasolina", tablaGas(D.gasolina || [], a))}
         ${det("ajustes", "Ajustes", formAjustes(a), faltan.length > 0)}</section>`;
       caja.querySelectorAll("details").forEach((x) => (x.ontoggle = () => (abiertos[x.dataset.k] = x.open)));
     }
@@ -159,6 +230,7 @@
       ${campo("base", "Dirección del taller (de donde sale el carro)", a.base, 'placeholder="Número, calle, ciudad, FL, ZIP"', true)}${campo("gabyRecogida", "Si las flores de Gaby se recogen en otro lugar, ponlo aquí", a.gabyRecogida, 'placeholder="Vacío: salen del mismo taller"', true)}
       <div class="sep lbl">Cobro a Gaby Flowers</div>${campo("tarifa", "Dólares por milla", a.tarifa, 'type="number" min="0" step="0.01"')}<div class="fld"><label for="ea_modo">Millas que se cobran</label><select id="ea_modo" name="modo"><option value="ida" ${a.modo === "ida" ? "selected" : ""}>Solo ida</option><option value="ida_vuelta" ${a.modo === "ida_vuelta" ? "selected" : ""}>Ida y vuelta</option></select></div>
       <div class="sep lbl">Turno y rutas</div>${campo("inicio", "Empieza", hm(a.inicio), 'type="time"')}${campo("fin", "Termina", hm(a.fin), 'type="time"')}${campo("temprano", "Minutos que puede llegar antes de la hora pedida", a.temprano, 'type="number" min="0" max="240"')}${campo("maxParadas", "Máximo de entregas por ruta", a.maxParadas, 'type="number" min="1" max="15"')}${campo("servicio", "Minutos en cada entrega", a.servicio, 'type="number" min="0" max="60"')}${campo("cerca", "Millas para decir que están cerca", a.cerca, 'type="number" min="0.5" max="30" step="0.5"')}
+      <div class="sep lbl">A quién llama el repartidor si hay un problema (uno por línea: nombre, teléfono)</div>${["gaby", "abba"].map((m) => `<div class="fld"><label for="ea_c_${m}">Órdenes de ${m === "gaby" ? "Gaby Flowers" : "ABBA Roses"}</label><textarea id="ea_c_${m}" name="c_${m}" rows="2" placeholder="Nombre, 305 555 0123">${esc((a.contactos[m] || []).map((c) => c.nombre + ", " + c.tel).join("\n"))}</textarea></div>`).join("")}${campo("gasolina", "Dólares para gasolina cada vez", a.gasolina, 'type="number" min="1" step="1"')}
       <div class="sep lbl">Grupos de WhatsApp (enlace de invitación)</div>${campo("g_gaby", "Grupo de Gaby Flowers", a.grupos.gaby, 'type="url" placeholder="https://chat.whatsapp.com/…"')}${campo("g_abba", "Grupo de ABBA Roses", a.grupos.abba, 'type="url" placeholder="https://chat.whatsapp.com/…"')}${campo("g_general", "Grupo general", a.grupos.general, 'type="url" placeholder="https://chat.whatsapp.com/…"')}
       <div class="fld full"><label for="ea_ins">Instrucciones al entregar (una por línea)</label><textarea id="ea_ins" name="instrucciones" rows="7">${esc(a.instrucciones.join("\n"))}</textarea></div>
       ${campo("googleKey", a.google ? "Clave de Google Maps (ya hay una guardada)" : "Clave de Google Maps (opcional, millas más exactas)", "", 'autocomplete="off"', true)}
@@ -181,17 +253,21 @@
       if (d.volver) return manda("/admin/orden", { id: d.volver, excluir: false });
       if (d.copiac) return copiar(cuentas[d.copiac]);
       if (d.pago) return manda("/admin/pagado", { semana: d.pago });
+      if (d.gasdi) return manda("/admin/gasolina", { id: d.gasdi });
+      if ("gasnueva" in d) return manda("/admin/gasolina", { nueva: true });
+      if (d.gasborra) return confirm("¿Borrar este registro de gasolina?") && manda("/admin/gasolina", { id: d.gasborra, borrar: true });
       if (d.despago) return manda("/admin/pagado", { semana: d.despago, deshacer: true });
       if (d.millas) { const v = prompt("¿Cuántas millas se le cobran a Gaby por esta entrega?"); if (v !== null && v.trim() !== "") manda("/admin/orden", { id: d.millas, millas: Number(v.replace(",", ".")) }); return; }
       if (d.turno) { const t = D.turnos.find((x) => x.dia === d.turno), i = prompt("Millas al empezar", t.ini.mi); if (i === null) return; const f = prompt("Millas al terminar (vacío si sigue abierto)", t.fin ? t.fin.mi : ""); if (f === null) return; return manda("/admin/turno", { dia: t.dia, ini: i.replace(/\D/g, ""), fin: f.replace(/\D/g, "") }); }
-      accionAgenda(b, cargar);
+      accionAgenda(b, cargar, pintar);
     });
     caja.addEventListener("change", (e) => { if ("fecha" in e.target.dataset && e.target.value) { fecha = e.target.value; e.target.blur(); cargar().catch((x) => toast(x.message)); } });
+    const leerC = (t) => t.split("\n").map((l) => l.match(/^\s*([^,:\d+(]*?)[\s,:]*([\d+(][\d\s().+-]*)?$/)).filter((m) => m && m[1]).map((m) => ({ nombre: m[1], tel: m[2] || "" }));
     caja.addEventListener("submit", async (e) => {
       e.preventDefault(); const f = e.target; if ("econsulta" in f.dataset) { consulta = await consultar(f); return; }
       const v = Object.fromEntries(new FormData(f)), msg = f.querySelector("[data-ajmsg]"), b = f.querySelector('[type="submit"]'), min = (x) => { const [h, m] = x.split(":").map(Number); return h * 60 + m; };
       b.disabled = true; msg.textContent = "Guardando…"; msg.className = "";
-      try { const r = await api("/admin/ajustes", { ...v, inicio: min(v.inicio), fin: min(v.fin), grupos: { gaby: v.g_gaby, abba: v.g_abba, general: v.g_general }, instrucciones: v.instrucciones.split("\n") }); abiertos.ajustes = !!r.aviso; await cargar(); toast(r.aviso || "Ajustes guardados"); }
+      try { const r = await api("/admin/ajustes", { ...v, inicio: min(v.inicio), fin: min(v.fin), grupos: { gaby: v.g_gaby, abba: v.g_abba, general: v.g_general }, contactos: { gaby: leerC(v.c_gaby), abba: leerC(v.c_abba) }, instrucciones: v.instrucciones.split("\n") }); abiertos.ajustes = !!r.aviso; await cargar(); toast(r.aviso || "Ajustes guardados"); }
       catch (x) { msg.className = "errmsg"; msg.textContent = x.message; b.disabled = false; }
     });
     // la hoja de ajustes a medio llenar no se borra al refrescar
