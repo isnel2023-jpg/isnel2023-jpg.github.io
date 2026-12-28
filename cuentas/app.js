@@ -11,7 +11,7 @@
   const esc = (x) => String(x == null ? "" : x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const money = (n, dec = true) => (n < 0 ? "−" : "") + "$" + Math.abs(Number(n) || 0).toLocaleString("en-US", { minimumFractionDigits: dec ? 2 : 0, maximumFractionDigits: dec ? 2 : 0 });
   const moneyShort = (n) => { const a = Math.abs(n); return (n < 0 ? "−" : "") + "$" + (a >= 1000 ? (a / 1000).toFixed(a >= 10000 ? 0 : 1) + "k" : Math.round(a)); };
-  const EMO = { Ingresos: "💰", Salarios: "👥", Bonos: "🎁", Herramientas: "🛠", Publicidad: "📣", Carro: "🚗", Cuotas: "💳", Equipos: "💻", Comida: "🍔", Compras: "🛍", Servicios: "🔌", "Impuestos y banco": "🏦", Otros: "📦", Transferencia: "🔁" };
+  const EMO = { Ingresos: "💰", Salarios: "👥", Bonos: "🎁", Herramientas: "🛠", Publicidad: "📣", Carro: "🚗", Cuotas: "💳", Equipos: "💻", Comida: "🍔", Compras: "🛍", Servicios: "🔌", "Impuestos y banco": "🏦", Otros: "📦", Transferencia: "🔁", Casa: "🏠" };
   const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
   const MESES_L = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 
@@ -108,6 +108,10 @@
   }
   const color = (tag) => (D.tagMap[tag] && D.tagMap[tag].color) || "#7D8597";
   const skip = (t) => D.tagMap[t.tag] && D.tagMap[t.tag].kind === "skip";
+  // grupo de una etiqueta: Claude → Herramientas, Walmart → Casa…
+  const SIN = "Sin grupo";
+  const isGroup = (id) => { const t = D.tagMap[id]; return !t || (!t.group && ((D.settings.groups || []).includes(id) || t.isGroup || t.kind === "in" || t.kind === "skip")); };
+  const gOf = (id) => { const t = D.tagMap[id]; if (t && t.group) return t.group; if (!D.settings.groups) return id || "Otros"; return isGroup(id) ? id || "Otros" : SIN; };
   const CUT = () => (D.settings.cutoff && D.settings.cutoff.date) || "";
   const isPend = (t) => (!CUT() || t.date >= CUT()) && (t.asked || (t.source !== "manual" && !t.manualTag && t.auto !== "regla"));
   // en ABBA un Zelle que entra es una venta: solo falta decir la ciudad
@@ -125,7 +129,12 @@
       if (t.amount >= 0) { inc += t.amount; const c = t.client || "Otros ingresos"; clients[c] = (clients[c] || 0) + t.amount; }
       else { out -= t.amount; tags[t.tag || "Otros"] = (tags[t.tag || "Otros"] || 0) - t.amount; }
     }
-    return { inc, out, net: inc - out, tags: Object.entries(tags).sort((a, b) => b[1] - a[1]), clients: Object.entries(clients).sort((a, b) => b[1] - a[1]) };
+    const groups = {};
+    for (const [tag, v] of Object.entries(tags)) { const g = gOf(tag); groups[g] = groups[g] || { total: 0, tags: [] }; groups[g].total += v; groups[g].tags.push([tag, v]); }
+    for (const g of Object.values(groups)) g.tags.sort((a, b) => b[1] - a[1]);
+    return { inc, out, net: inc - out, tags: Object.entries(tags).sort((a, b) => b[1] - a[1]),
+      groups: Object.entries(groups).map(([g, v]) => [g, v.total, v.tags]).sort((a, b) => b[1] - a[1]),
+      clients: Object.entries(clients).sort((a, b) => b[1] - a[1]) };
   }
 
   // ------------------------------------------------------------ pintar
@@ -254,18 +263,19 @@
     const R = 80, C = 2 * Math.PI * R;
     let acc = 0;
     let s = `<svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="${R}" fill="none" stroke="rgba(255,255,255,.05)" stroke-width="26"/>`;
-    for (const [tag, v] of c.tags) {
+    for (const [tag, v] of c.groups) {
       const len = (v / total) * C;
       s += `<circle data-tag="${esc(tag)}" cx="100" cy="100" r="${R}" fill="none" stroke="${color(tag)}" stroke-width="26" stroke-dasharray="${Math.max(0, len - 2)} ${C}" stroke-dashoffset="${-acc}" style="filter:drop-shadow(0 0 6px ${color(tag)}66)"/>`;
       acc += len;
     }
     s += `</svg><div class="ctr"><b>${money(total, false)}</b><span>gastado</span></div>`;
     $("#donut").innerHTML = s;
-    $("#donutLeg").innerHTML = c.tags.length ? c.tags.map(([tag, v]) => `<li data-tag="${esc(tag)}"><i style="background:${color(tag)}"></i><span style="text-align:left;color:var(--txt);font-size:.86rem">${EMO[tag] || "🏷"} ${esc(tag)}</span><b>${money(v, false)}</b><span>${Math.round((v / total) * 100)}%</span></li>`).join("") : '<li style="cursor:default;color:var(--mute)">Sin gastos en este periodo</li>';
+    const subOf = (g, list) => (list.length > 1 || (list[0] && list[0][0] !== g) ? `<small style="display:block;color:var(--mute);font-size:.74rem">${list.slice(0, 5).map(([t, v]) => `${esc(t)} ${money(v, false)}`).join(" · ")}</small>` : "");
+    $("#donutLeg").innerHTML = c.groups.length ? c.groups.map(([tag, v, list]) => `<li data-tag="${esc(tag)}"><i style="background:${color(tag)}"></i><span style="text-align:left;color:var(--txt);font-size:.86rem">${EMO[tag] || (tag === SIN ? "❔" : "🏷")} ${esc(tag)}${subOf(tag, list)}</span><b>${money(v, false)}</b><span>${Math.round((v / total) * 100)}%</span></li>`).join("") : '<li style="cursor:default;color:var(--mute)">Sin gastos en este periodo</li>';
     $$("#donutLeg li[data-tag]").forEach((li) => {
       li.onmouseenter = () => $$("#donut circle[data-tag]").forEach((cc) => (cc.style.opacity = cc.dataset.tag === li.dataset.tag ? 1 : 0.25));
       li.onmouseleave = () => $$("#donut circle[data-tag]").forEach((cc) => (cc.style.opacity = 1));
-      li.onclick = () => { st.tag = li.dataset.tag; go("movs"); };
+      li.onclick = () => { st.tag = "g:" + li.dataset.tag; go("movs"); };
     });
   }
 
@@ -287,17 +297,19 @@
     const tags = D.settings.tags;
     const pend = D.tx.filter(isPend).length;
     $("#tagChips").innerHTML = `<button class="chip ${!st.tag ? "on" : ""}" data-t="">Todos</button>` +
+      (st.tag && st.tag.startsWith("g:") ? `<button class="chip on" style="--c:${color(st.tag.slice(2))}" data-t="${esc(st.tag)}"><i></i>Grupo: ${esc(st.tag.slice(2))}</button>` : "") +
       (pend ? `<button class="chip ${st.tag === "?" ? "on" : ""}" style="--c:#FF5C8A" data-t="?"><i></i>Por explicar (${pend})</button>` : "") +
       tags.map((t) => `<button class="chip ${st.tag === t.id ? "on" : ""}" style="--c:${t.color}" data-t="${esc(t.id)}"><i></i>${esc(tagName(t.id))}</button>`).join("");
     const q = st.q.toLowerCase();
-    const list = D.tx.filter((t) => (!st.tag || (st.tag === "?" ? isPend(t) : t.tag === st.tag)) && (!q || `${t.name} ${t.merchant} ${t.tag} ${t.client || ""} ${t.note || ""} ${t.amount}`.toLowerCase().includes(q)));
+    const okTag = (t) => !st.tag || (st.tag === "?" ? isPend(t) : st.tag.startsWith("g:") ? gOf(t.tag) === st.tag.slice(2) || t.tag === st.tag.slice(2) : t.tag === st.tag);
+    const list = D.tx.filter((t) => okTag(t) && (!q || `${t.name} ${t.merchant} ${t.tag} ${t.client || ""} ${t.note || ""} ${t.amount}`.toLowerCase().includes(q)));
     $("#txList").innerHTML = list.slice(0, 300).map(txRow).join("");
     $("#txEmpty").hidden = !!list.length;
   }
 
   function sparkFor(tag) {
     const vals = [];
-    for (let i = 5; i >= 0; i--) { const r = range("month", -i); vals.push(sum(r.from, r.to).tags.find((x) => x[0] === tag)?.[1] || 0); }
+    for (let i = 5; i >= 0; i--) { const r = range("month", -i); vals.push(sum(r.from, r.to).groups.find((x) => x[0] === tag)?.[1] || 0); }
     const max = Math.max(1, ...vals);
     const pts = vals.map((v, i) => `${(i / 5) * 100},${36 - (v / max) * 32}`).join(" ");
     return `<svg viewBox="0 0 100 38" preserveAspectRatio="none"><polyline points="${pts}" fill="none" stroke="${color(tag)}" stroke-width="2.2" vector-effect="non-scaling-stroke" style="filter:drop-shadow(0 0 4px ${color(tag)})"/><polygon points="0,38 ${pts} 100,38" fill="${color(tag)}" opacity=".12"/></svg>`;
@@ -306,14 +318,15 @@
     const r = range("month", 0), p = range("month", -1);
     $("#tagMonthLab").textContent = "Este mes (" + r.label + ") vs. el anterior";
     const cur = sum(r.from, r.to), prev = sum(p.from, p.to);
-    const tags = D.settings.tags.filter((t) => t.id !== "Ingresos" && t.kind !== "skip");
-    const rows = tags.map((t) => {
-      const v = (cur.tags.find((x) => x[0] === t.id) || [0, 0])[1];
-      const pv = (prev.tags.find((x) => x[0] === t.id) || [0, 0])[1];
-      return { t, v, pv };
-    }).sort((a, b) => b.v - a.v || b.pv - a.pv);
-    $("#tagCards").innerHTML = rows.map(({ t, v, pv }) => {
-      const items = D.tx.filter((x) => x.tag === t.id && x.amount < 0 && x.date >= r.from && x.date <= r.to).slice(0, 4);
+    const gnames = [...new Set(D.settings.tags.filter((t) => t.id !== "Ingresos" && t.kind !== "skip" && t.kind !== "in" && isGroup(t.id)).map((t) => t.id)
+      .concat(cur.groups.map((g) => g[0]), prev.groups.map((g) => g[0])))];
+    const rows = gnames.map((id) => {
+      const g = cur.groups.find((x) => x[0] === id) || [id, 0, []];
+      const pv = (prev.groups.find((x) => x[0] === id) || [0, 0])[1];
+      return { t: { id, color: color(id) }, v: g[1], pv, list: g[2] };
+    }).filter((x) => x.t.id !== SIN || x.v || x.pv).sort((a, b) => b.v - a.v || b.pv - a.pv);
+    $("#tagCards").innerHTML = rows.map(({ t, v, pv, list }) => {
+      const items = list.length > 1 || (list[0] && list[0][0] !== t.id) ? list.slice(0, 5).map(([name, val]) => ({ name, merchant: name, amount: -val })) : D.tx.filter((x) => x.tag === t.id && x.amount < 0 && x.date >= r.from && x.date <= r.to).slice(0, 4);
       const diff = v - pv;
       return `<div class="card tagcard${v || pv ? "" : " dim"}" style="--c:${t.color}">
         <div class="tn"><span>${EMO[t.id] || "🏷"}</span>${esc(t.id)}</div>
@@ -325,7 +338,38 @@
     }).join("");
     $("#rules").innerHTML = D.settings.rules.map((rl, i) => `<li style="--c:${color(rl.tag)}">${rl.match ? `“${esc(rl.match)}”` : ""}${rl.match && rl.amount ? " + " : ""}${rl.amount ? money(rl.amount, false) : ""} → <b>${esc(rl.client || rl.tag)}</b><button data-rdel="${i}" title="Quitar">✕</button></li>`).join("");
     $("#ruleTag").innerHTML = D.settings.tags.map((t) => `<option>${esc(t.id)}</option>`).join("");
+    renderGroups();
   }
+  // Cada etiqueta exacta con su grupo; se cambia con el selector
+  // reportes guardados: por grupo; los viejos solo tienen etiquetas
+  const repGroups = (r) => r.cur.byGroup || r.cur.byTag.map((t) => ({ group: t.tag, total: t.total, tags: [] }));
+  function renderGroups() {
+    const box = $("#groupList");
+    if (!box || !D.settings.groups) return;
+    const groups = D.settings.tags.filter((t) => isGroup(t.id) && t.kind !== "in" && t.kind !== "skip" && t.id !== "Aviso de Square").map((t) => t.id);
+    const used = new Set(D.settings.tags.map((t) => t.group).filter(Boolean));
+    const specific = D.settings.tags.filter((t) => t.kind !== "in" && t.kind !== "skip" && t.id !== "Aviso de Square" && !used.has(t.id));
+    box.innerHTML = specific.length ? specific.sort((a, b) => ((a.group ? 1 : isGroup(a.id) ? 2 : 0) - (b.group ? 1 : isGroup(b.id) ? 2 : 0)) || a.id.localeCompare(b.id)).map((t) => `<li style="--c:${t.color}"><span>${esc(t.id)}</span>
+      <select data-grp="${esc(t.id)}"><option value="">${isGroup(t.id) ? "Es un grupo" : t.group ? "" : "— Elige grupo —"}</option>${groups.filter((g) => g !== t.id).map((g) => `<option ${t.group === g ? "selected" : ""}>${esc(g)}</option>`).join("")}<option value="__new">➕ Grupo nuevo…</option></select></li>`).join("")
+      : '<li class="muted">Todavía no hay etiquetas con nombre propio.</li>';
+  }
+  document.addEventListener("change", async (e) => {
+    const sel = e.target.closest && e.target.closest("[data-grp]");
+    if (!sel) return;
+    let g = sel.value;
+    const tags = D.settings.tags.map((t) => Object.assign({}, t));
+    if (g === "__new") {
+      g = (prompt("Nombre del grupo nuevo (ej: Casa)") || "").trim().slice(0, 30);
+      if (!g) { renderGroups(); return; }
+      const ex = tags.find((t) => t.id.toLowerCase() === g.toLowerCase());
+      if (ex) { if (ex.id === sel.dataset.grp) { toast("El grupo no puede llamarse igual que la etiqueta"); renderGroups(); return; } g = ex.id; delete ex.group; ex.isGroup = true; }
+      else tags.push({ id: g, color: "#" + Math.floor(0x555555 + Math.random() * 0xaaaaaa).toString(16).slice(0, 6), isGroup: true });
+    }
+    const t = tags.find((x) => x.id === sel.dataset.grp);
+    if (!t) return;
+    if (g) { t.group = g; delete t.isGroup; } else delete t.group;
+    try { const r = await call("/settings", { body: { tags } }); D.settings = r.settings; D.tagMap = Object.fromEntries(D.settings.tags.map((x) => [x.id, x])); render(); toast(g ? `${t.id} → ${g}` : "Listo"); } catch (err) { toast(err.message); }
+  });
 
   function renderClients() {
     if (BR.orders) renderOrders();
@@ -373,8 +417,8 @@
         <h3>${esc(r.title)}</h3>
         <div class="rn"><div><span>Entró</span><b style="color:var(--in)">${money(r.cur.income, false)}</b></div><div><span>Salió</span><b style="color:var(--out)">${money(r.cur.expenses, false)}</b></div><div><span>Ganancia</span><b style="color:var(--gold)">${money(r.cur.net, false)}</b></div></div>
         <p>${esc(r.text)}</p>
-        <div class="rbar">${r.cur.byTag.map((t) => `<i style="width:${(t.total / tot) * 100}%;background:${color(t.tag)}" title="${esc(t.tag)}"></i>`).join("")}</div>
-        <div class="rtags">${r.cur.byTag.map((t) => `<span style="--c:${color(t.tag)}">${esc(t.tag)} ${money(t.total, false)}</span>`).join("")}</div>
+        <div class="rbar">${repGroups(r).map((t) => `<i style="width:${(t.total / tot) * 100}%;background:${color(t.group)}" title="${esc(t.group)}"></i>`).join("")}</div>
+        <div class="rtags">${repGroups(r).map((t) => `<span style="--c:${color(t.group)}" title="${esc((t.tags || []).map((x) => x.tag + " " + money(x.total, false)).join(" · "))}">${esc(t.group)} ${money(t.total, false)}</span>`).join("")}</div>
       </div>`;
     }).join("") : '<div class="empty">Todavía no hay reportes. El primero llega el domingo, o créalo con los botones de arriba.</div>';
   }

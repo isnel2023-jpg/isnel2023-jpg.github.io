@@ -306,3 +306,5 @@ th.n{text-align:right}
 }
 
 .tagcard.dim{opacity:.55}.tagcard.dim .spark,.tagcard.dim ul{display:none}
+.rules.groups li{padding:5px 6px 5px 13px}
+.rules.groups select{background:rgba(255,255,255,.06);color:var(--txt);border:1px solid var(--line);border-radius:20px;padding:4px 8px;font:inherit;font-size:.78rem}

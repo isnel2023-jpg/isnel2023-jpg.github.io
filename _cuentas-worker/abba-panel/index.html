@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="app.css?v=2">
+<link rel="stylesheet" href="app.css?v=3">
 <link rel="stylesheet" href="abba.css?v=1">
 </head>
 <body>
@@ -145,6 +145,10 @@
       <div class="card-h page"><h2>Cuánto se va en cada cosa</h2><span class="muted" id="tagMonthLab"></span></div>
       <div class="tagcards" id="tagCards"></div>
       <div class="card">
+        <div class="card-h"><h3>🗂 Grupos</h3><span class="muted">Cada etiqueta suma en su grupo: Claude y Neo en Herramientas, Walmart en Casa…</span></div>
+        <ul class="rules groups" id="groupList"></ul>
+      </div>
+      <div class="card">
         <div class="card-h"><h3>🧠 Lo que ya se etiqueta solo</h3><span class="muted">El bot aprende cuando marcas lo mismo dos veces.</span></div>
         <ul class="rules" id="rules"></ul>
         <form class="rule-add" id="ruleForm">
@@ -255,6 +259,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="config.js?v=2"></script>
-<script src="app.js?v=10"></script>
+<script src="app.js?v=11"></script>
 </body>
 </html>
