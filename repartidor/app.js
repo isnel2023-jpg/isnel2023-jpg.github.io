@@ -41,6 +41,7 @@
         const x = cola[0];
         try { await api(x.ruta, x.foto ? x.foto : { ...x.cuerpo, t: x.t }, !!x.foto); }
         catch (e) { if (e.red || e.status === 401) break; avisar(e.message, true); }
+        if (R && R.activa) R.activa.paradas = R.activa.paradas.map((o) => conCola(o, [x])); // para que la pantalla no retroceda mientras llega la ruta nueva
         await tienda("readwrite", (s) => s.delete(x.n)); cola = await tienda("readonly", (s) => s.getAll()); hubo = true;
       }
     } catch (e) {} finally { subiendo = false; }
@@ -48,9 +49,9 @@
   }
   const senal = () => { const r = $("red"); r.hidden = !cola.length; r.textContent = `Subiendo ${cola.length}…`; };
   // Lo que ya hizo en el teléfono pero todavía no llegó al servidor
-  function conCola(o) {
+  function conCola(o, items = cola) {
     const x = { ...o, fotos: o.fotos || [] };
-    for (const c of cola) {
+    for (const c of items) {
       if (c.foto && c.pago && c.orden === o.id) x.fotoPago = c.foto;
       else if (c.foto && c.orden === o.id) x.fotos = [...x.fotos, { local: c.foto, compartida: 0 }];
       if (c.ruta === "/foto/compartida" && c.cuerpo.ordenes.includes(o.id)) x.fotos = x.fotos.map((f) => ({ ...f, compartida: 1 }));
@@ -64,11 +65,12 @@
     return x;
   }
   // La parada donde está parado esperando que le digan si la orden ya se pagó
-  const esperando = () => (R && R.activa ? R.activa.paradas.map(conCola).find((o) => o.estado === "en_camino" && !o.anulada && o.saldo > 0 && o.pago && o.pago.t && !o.pago.resp) : null);
+  const esperando = () => (R && R.activa ? R.activa.paradas.map((o) => conCola(o)).find((o) => o.estado === "en_camino" && !o.anulada && o.saldo > 0 && o.pago && o.pago.t && !o.pago.resp) : null);
   async function traer() {
-    if (!token) return;
+    const saliendo = () => R && cola.some((c) => c.ruta === "/viaje/empezar"); // la salida todavía no llegó al servidor
+    if (!token || saliendo()) return;
     const e = esperando();
-    try { R = await api("/ruta"); p("ruta", JSON.stringify(R)); if (e) { const o = R.activa && R.activa.paradas.find((x) => x.id === e.id); if (o && o.pago && o.pago.resp) avisar(o.pago.resp === "cash" ? `Recibe ${plata(o.saldo)} en cash.` : "Ya pagó. Entrega la orden."); } } catch (e) { if (!R) app.innerHTML = `<p class="nada">${esc(e.message)}</p><button class="btn" type="button" data-a="recargar">Intentar otra vez</button>`; return; }
+    try { const n = await api("/ruta"); if (saliendo()) return; R = n; p("ruta", JSON.stringify(R)); if (e) { const o = R.activa && R.activa.paradas.find((x) => x.id === e.id); if (o && o.pago && o.pago.resp) avisar(o.pago.resp === "cash" ? `Recibe ${plata(o.saldo)} en cash.` : "Ya pagó. Entrega la orden."); } } catch (e) { if (!R) app.innerHTML = `<p class="nada">${esc(e.message)}</p><button class="btn" type="button" data-a="recargar">Intentar otra vez</button>`; return; }
     if (!pant && !tablero) pintar();
   }
 
@@ -88,12 +90,12 @@
 
   // ---------- piezas
   const sello = (o) => `<span class="sello ${o.marca}">${esc(o.empresa)}</span>`;
-  const hechas = () => { const act = (R.activa ? R.activa.paradas : []).map(conCola).filter((o) => ["entregada", "fallida"].includes(o.estado)), ids = act.map((o) => o.id); return [...R.hechas.filter((o) => !ids.includes(o.id)).map(conCola), ...act]; };
+  const hechas = () => { const act = (R.activa ? R.activa.paradas : []).map((o) => conCola(o)).filter((o) => ["entregada", "fallida"].includes(o.estado)), ids = act.map((o) => o.id); return [...R.hechas.filter((o) => !ids.includes(o.id)).map((o) => conCola(o)), ...act]; };
   const porMandar = () => hechas().filter((o) => o.estado === "entregada" && o.fotos.some((f) => !f.compartida));
   const cuandoPide = (o) => (o.hora ? "Pedido para " + (/^\d{1,2}:\d{2}$/.test(o.hora) ? hora(+o.hora.split(":")[0] * 60 + +o.hora.split(":")[1]) : o.hora) : "Sin hora fija");
   const lista = (ps) => `<ol class="par">${ps.map((o, i) => `<li><span class="num ${o.estado === "entregada" ? "ok" : o.estado === "fallida" ? "mal" : ""}">${o.estado === "entregada" ? "✓" : i + 1}</span><div><b>${esc(o.zona || o.direccion)}</b>${o.llega != null ? ` · llegas ${hora(o.llega)}` : ""}<div class="mut ch">${esc(o.empresa)} · orden ${esc(o.no || "sin número")}<br>${esc(cuandoPide(o))}</div>${o.tarde > 2 ? `<span class="sello mal">Vas justo: ${o.tarde} min tarde</span>` : ""}</div></li>`).join("")}</ol>`;
-  const datos = (v) => `<div class="datos"><div><b>${v.paradas.length}</b>${v.paradas.length === 1 ? "entrega" : "entregas"}</div><div><b>${v.millas}</b>millas</div><div><b>${hora(v.regresa)}</b>regresas</div></div>`;
-  const ruta = (v, i) => `<div class="card pila"><div class="fila"><h2>Salida ${i + 1}</h2><span class="sello">Sal a las ${hora(v.sale)}</span></div>${datos(v)}${v.recogeGaby ? '<p class="nota">Primero recoge las flores de Gaby Flowers.</p>' : ""}${lista(v.paradas.map(conCola))}</div>`;
+  const datos = (v) => `<div class="datos"><div><b>${v.paradas.length}</b>${v.paradas.length === 1 ? "entrega" : "entregas"}</div><div><b>${hora(v.regresa)}</b>regresas</div></div>`;
+  const ruta = (v, i) => `<div class="card pila"><div class="fila"><h2>Salida ${i + 1}</h2><span class="sello">Sal a las ${hora(v.sale)}</span></div>${datos(v)}${v.recogeGaby ? '<p class="nota">Primero recoge las flores de Gaby Flowers.</p>' : ""}${lista(v.paradas.map((o) => conCola(o)))}</div>`;
   const sinUbicar = (plan) => (plan.sin.length ? `<div class="card pila"><h2>Pregunta por estas</h2><p class="mut">No tienen una dirección clara, así que no están en la ruta.</p>${plan.sin.map((o) => `<p><b>${esc(o.empresa)} · orden ${esc(o.no)}</b><br><span class="mut">${esc(o.falta || "Falta la dirección del taller")}${o.direccion ? ": " + esc(o.direccion) : ""}</span></p>`).join("")}</div>` : "");
 
   // ---------- pantallas
@@ -122,19 +124,20 @@
     if (R.turno.fin) return `<section class="card"><h1>Turno terminado</h1><p>Empezaste con <b>${num(R.turno.ini.mi)}</b> millas y terminaste con <b>${num(R.turno.fin.mi)}</b>.</p><p class="hora">${num(R.turno.fin.mi - R.turno.ini.mi)}<small> millas hoy</small></p><p class="mut">Gracias. Descansa.</p></section>` + mandar();
     if (tablero && tablero.cual === "fin") return pantMillas("fin");
     if (act) {
-      const ps = act.paradas.map(conCola), pend = ps.filter((o) => !o.anulada && ["pendiente", "en_camino"].includes(o.estado));
+      const ps = act.paradas.map((o) => conCola(o)), pend = ps.filter((o) => !o.anulada && ["pendiente", "en_camino"].includes(o.estado));
       if (pend.length) {
         const o = pend.find((x) => x.estado === "en_camino") || pend.find((x) => x.id === sel) || pend[0], n = ps.indexOf(o) + 1;
         return (o.estado === "en_camino" ? parada(o, n, ps.length) + mandar() : mandar() + parada(o, n, ps.length)) + (pend.length > 1 ? `<section class="card"><h2>Después sigues con</h2>${pend.filter((x) => x !== o).map((x) => `<div class="pila"><p><b>${esc(x.zona || x.direccion)}</b><br><span class="mut ch">${esc(x.empresa)} · orden ${esc(x.no)} · ${esc(cuandoPide(x))}</span></p>${o.estado === "pendiente" ? `<button class="btn sm" type="button" data-sel="${esc(x.id)}">Hacer esta primero</button>` : ""}</div>`).join("")}</section>` : "") + (ps.some((x) => x.anulada) ? `<p class="nota mal">Ya no hay que entregar: ${ps.filter((x) => x.anulada).map((x) => "orden " + esc(x.no)).join(", ")}. Devuelve esas flores al taller.</p>` : "");
       }
     }
+    if (volviendo()) return mandar() + `<section class="card"><h1>Vuelve al warehouse</h1><p>Cuando llegues, toca el botón para anotar la hora.</p>${R.taller ? `<a class="btn pri" target="_blank" rel="noopener" href="${mapa(R.taller)}">Abrir Google Maps</a>` : ""}<button class="btn ok" type="button" data-a="llegue">🏠 Llegué al warehouse</button></section>`;
     const v = plan.viajes[0], falta = porMandar().length;
     if (v) {
       const min = v.sale - R.ahora, listo = (i) => cargado[v.paradas[i].id];
       return mandar() + `<section class="card"><p class="mut">${min > 1 ? "Tu próxima salida" : "Es hora de salir"}</p><p class="hora">${hora(v.sale)}</p>${min > 1 ? `<p class="mut">Faltan ${min >= 60 ? Math.floor(min / 60) + " h " : ""}${min % 60} min</p>` : ""}${min >= 20 ? `<p class="nota"><b>Mientras tanto, ayuda en el taller.</b> No salgas todavía.</p>${R.taller && hechas().length ? `<a class="btn sm" target="_blank" rel="noopener" href="${mapa(R.taller)}">Volver al taller en Google Maps</a>` : ""}` : ""}${datos(v)}
         ${v.recogeGaby ? `<p class="nota">Esta ruta empieza recogiendo las flores de Gaby Flowers.</p>${R.recogida ? `<a class="dir" target="_blank" rel="noopener" href="${mapa(R.recogida)}">${esc(R.recogida)}<small>Abrir en Google Maps</small></a>` : ""}` : ""}
         <h2>Sube esto al carro</h2><p class="mut ch">Márcalo cuando ya esté en el carro.</p><div>${v.paradas.map((o, i) => `<label class="chk"><input type="checkbox" data-carga="${esc(o.id)}" ${listo(i) ? "checked" : ""}><span>${esc(o.producto || "Flores")}${o.extras.length ? " + " + esc(o.extras.join(", ")) : ""}<br><span class="mut ch">${esc(o.empresa)} · orden ${esc(o.no || "sin número")}</span></span></label>`).join("")}</div>
-        <button class="btn pri" type="button" data-a="empezar" ${v.paradas.every((_, i) => listo(i)) ? "" : "disabled"}>Empezar ruta</button></section>
+        ${v.paradas.every((_, i) => listo(i)) ? `<a class="btn pri" target="_blank" rel="noopener" data-empezar="1" href="${mapa(v.paradas[0].direccion)}">🚗 Iniciar delivery</a><p class="mut ch">Tócalo cuando salgas del warehouse. Se abre Google Maps con la primera dirección.</p>` : '<button class="btn pri" type="button" disabled>🚗 Iniciar delivery</button>'}</section>
         <section class="card"><h2>El recorrido</h2>${lista(v.paradas)}</section>` + (plan.viajes.length > 1 ? `<section><h2>Más tarde</h2>${plan.viajes.slice(1).map((x, i) => ruta(x, i + 1)).join("")}</section>` : "") + sinUbicar(plan) + (R.ahora >= R.horario[1] - 60 ? '<button class="btn" type="button" data-a="cerrar">Terminar turno</button>' : "");
     }
     return mandar() + `<section class="card"><h1>${hechas().length ? "Entregas terminadas" : "No hay entregas por ahora"}</h1><p class="mut">${falta ? "Antes de irte a casa, manda las fotos al grupo y luego anota las millas del carro." : "Si entra una orden nueva, aparece aquí sola. Tu turno es hasta las " + hora(R.horario[1]) + "."}</p>${R.taller && hechas().length ? `<a class="btn" target="_blank" rel="noopener" href="${mapa(R.taller)}">Volver al taller en Google Maps</a>` : ""}<button class="btn pri" type="button" data-a="cerrar">Terminar turno</button></section>` + sinUbicar(plan);
@@ -163,6 +166,8 @@
     const dados = cola.filter((c) => c.ruta === "/cash").flatMap((c) => c.cuerpo.ids), xs = (R.cash || []).filter((x) => !dados.includes(x.id)); if (!xs.length) return "";
     return `<section class="card"><h2>💵 Tienes ${plata(xs.reduce((s, x) => s + x.monto, 0))} en cash</h2><p>Entrégaselo a <b>${esc(R.cashA || "la oficina")}</b>: ${xs.map((x) => `orden ${esc(x.no)}, ${plata(x.monto)}`).join("; ")}.</p><button class="btn" type="button" data-a="cash">Ya se lo entregué</button></section>`;
   }
+  // Ya entregó todo lo de esta salida y falta que diga que llegó
+  const volviendo = () => !cola.some((c) => c.ruta === "/viaje/llegue") && (R.activa ? R.activa.paradas.map((o) => conCola(o)).some((o) => o.salio) : !!R.vuelta);
   function parada(o, n, total) {
     const quien = o.recibe || o.cliente, yendo = o.estado === "en_camino", debe = o.saldo > 0, libre = !debe || (o.pago && o.pago.resp);
     return `<section class="card"><div class="fila"><span class="sello ok">Entrega ${n} de ${total}</span>${sello(o)}</div>
@@ -170,7 +175,7 @@
       <p><b>${esc(o.producto || "Flores")}</b>${o.extras.length ? "<br>" + esc(o.extras.join(", ")) : ""}</p>
       ${debe && !yendo ? `<p class="cobrar">ESTA ORDEN DEBE ${plata(o.saldo)}</p><p class="mut">Al llegar, antes de entregarla, pregúntale a ${esc(quienes(o))} cómo es el tema del pago.</p>` : ""}
       ${o.aprox ? '<p class="nota mal">El mapa no encontró la dirección exacta. Llama antes de salir para confirmarla.</p>' : ""}
-      ${yendo ? `<a class="dir" target="_blank" rel="noopener" href="${mapa(o.direccion)}">${esc(o.direccion)}<small>Abrir en Google Maps</small></a>` : `<p><b>${esc(o.direccion)}</b><br><span class="mut">${o.millas != null ? o.millas + " millas de camino" : ""}${o.llega != null ? " · llegas a las " + hora(o.llega) : ""}</span></p>${avisar1(o)}<a class="btn pri" target="_blank" rel="noopener" data-iniciar="${esc(o.id)}" href="${mapa(o.direccion)}">Iniciar delivery</a><p class="mut ch">Se abre Google Maps con la dirección. Cuando llegues, vuelve aquí.</p>`}
+      ${yendo ? `<a class="dir" target="_blank" rel="noopener" href="${mapa(o.direccion)}">${esc(o.direccion)}<small>Abrir en Google Maps</small></a>` : `<p><b>${esc(o.direccion)}</b><br><span class="mut">${o.llega != null ? "Llegas a las " + hora(o.llega) : ""}</span></p>${avisar1(o)}<a class="btn pri" target="_blank" rel="noopener" data-iniciar="${esc(o.id)}" href="${mapa(o.direccion)}">🚗 Iniciar delivery</a><p class="mut ch">Se abre Google Maps con la dirección. Cuando llegues, vuelve aquí.</p>`}
       ${yendo ? `
       ${avisar1(o)}${debe ? pago(o) : ""}<h2>Al llegar</h2><ol class="pasos">${R.instrucciones.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>
       ${libre ? `<button class="btn ok" type="button" data-a="entregar" data-id="${esc(o.id)}">Ya entregué</button>` : ""}<button class="btn lnk" type="button" data-a="fallo" data-id="${esc(o.id)}">No pude entregar</button>` : ""}<button class="btn sm" type="button" data-a="problema" data-id="${esc(o.id)}">⚠️ Tengo un problema</button></section>`;
@@ -209,7 +214,7 @@
   const pideAvisos = () => (conAvisos ? "" : puedeAvisos ? '<section class="card"><h2>🔔 Activa los avisos</h2><p class="mut">Te avisamos cuántos deliveries tienes y cuándo salir, aunque el portal esté cerrado.</p><button class="btn pri" type="button" data-a="avisos">Activar avisos</button></section>' : esIphone ? '<section class="card"><h2>🔔 Para recibir avisos</h2><ol class="pasos"><li>En Safari, toca el botón de compartir (el cuadro con la flecha).</li><li>Escoge <b>Agregar a inicio</b>.</li><li>Abre <b>Entregas</b> desde tu pantalla de inicio y toca <b>Activar avisos</b>.</li></ol></section>' : "");
   // Lo primero que ve: cuántas tiene y si ya tiene que salir
   function resumen() {
-    const act = R.activa ? R.activa.paradas.map(conCola).filter((o) => !o.anulada && ["pendiente", "en_camino"].includes(o.estado)) : [], v = R.plan.viajes[0], faltan = act.length + R.plan.viajes.reduce((n, x) => n + x.paradas.length, 0) + R.plan.sin.length, bien = hechas().filter((o) => o.estado === "entregada").length;
+    const act = R.activa ? R.activa.paradas.map((o) => conCola(o)).filter((o) => !o.anulada && ["pendiente", "en_camino"].includes(o.estado)) : [], v = R.plan.viajes[0], faltan = act.length + R.plan.viajes.reduce((n, x) => n + x.paradas.length, 0) + R.plan.sin.length, bien = hechas().filter((o) => o.estado === "entregada").length;
     if (R.turno && R.turno.fin) return "";
     const min = v && !act.length ? v.sale - R.ahora : null, tarde = v && !act.length ? Math.max(...v.paradas.map((x) => x.tarde || 0)) : 0;
     return `<p class="nota ${min != null && (min <= 10 || tarde > 2) ? "mal" : ""}"><b>${faltan ? `Hoy ${bien ? "te quedan" : "tienes"} ${plural(faltan, "delivery", "deliveries")}.` : bien ? "Ya terminaste los deliveries de hoy." : "Hoy no tienes deliveries por ahora."}</b>${bien ? ` Llevas ${plural(bien, "hecho", "hechos")}.` : ""}${min == null ? "" : tarde > 2 ? ` ¡Apura! Vas ${tarde} minutos tarde: sal ya.` : min <= 1 ? " ¡Apura! Ya es hora de salir." : min <= 10 ? ` ¡Apura! Sales en ${min} minutos.` : ` Sales a las ${hora(v.sale)}.`}</p>`;
@@ -241,7 +246,7 @@
   }
   const pantFallo = () => `<section class="card"><h1>¿Qué pasó?</h1><p class="mut">Esta orden vuelve a la oficina para reprogramarla. Trae las flores de regreso.</p>${["No había nadie", "No contesta el teléfono", "La dirección está mal", "No la quiso recibir", "No pagó"].map((m) => `<button class="btn" type="button" data-motivo="${m}">${m}</button>`).join("")}<label>Otra cosa<input type="text" id="otro" maxlength="180"></label><button class="btn" type="button" data-a="otro">Guardar</button><button class="btn lnk" type="button" data-a="volver">Volver</button></section>`;
   const pantHechas = () => { const xs = hechas(); return mandar() + (xs.length ? `<section class="card"><h2>Hechas hoy</h2><ol class="par">${xs.map((o) => `<li><span class="num ${o.estado === "entregada" ? "ok" : "mal"}">${o.estado === "entregada" ? "✓" : "✕"}</span><div><b>${esc(o.recibe || o.cliente)}</b> · ${horaT(o.fin)}<div class="mut ch">${esc(o.empresa)} · orden ${esc(o.no)}<br>${o.estado === "entregada" ? (o.recibio ? "Recibió " + esc(o.recibio) : "Entregada") + (o.sinFoto ? " · sin foto" : "") : "No se entregó: " + esc(o.motivo)}</div></div></li>`).join("")}</ol></section>` : '<p class="nada">Aquí salen las entregas que vayas terminando.</p>'); };
-  const pantAyuda = () => `<section class="card"><h1>Tu día, paso a paso</h1><ol class="pasos"><li>Al recibir el carro, toma la foto de las millas.</li><li>Cada salida es aparte: lleva solo las flores de esa salida y sal a la hora que marca.</li><li>Al terminar cada salida, vuelve al taller y ayuda hasta la próxima.</li><li>Avísale al cliente por WhatsApp: el mensaje ya sale escrito.</li><li>Toca <b>Iniciar delivery</b>: se abre Google Maps con la dirección.</li><li>Si la orden debe dinero, al llegar manda la foto del ramo y espera que te aprueben el pago.</li><li>Entrega, toma la foto y toca <b>Ya entregué</b>.</li><li>Manda la foto al grupo antes de seguir.</li><li>Al terminar, toma otra vez la foto de las millas.</li></ol></section><section class="card"><h2>Al entregar</h2><ol class="pasos">${R.instrucciones.map((x) => `<li>${esc(x)}</li>`).join("")}</ol></section><section class="card"><h2>Si hay un problema con una orden de Gaby Flowers</h2>${contactos("gaby", "Hola, tengo un problema con una entrega de Gaby Flowers: ")}</section><section class="card"><h2>Si es de ABBA Roses</h2>${contactos("abba", "Hola, tengo un problema con una entrega de ABBA Roses: ")}</section><section class="card"><p class="mut">Tu turno es de ${hora(R.horario[0])} a ${hora(R.horario[1])}. Si te quedas sin señal, sigue normal: todo se guarda y sube solo.</p><button class="btn" type="button" data-a="salir">Salir de la cuenta</button></section>`;
+  const pantAyuda = () => `<section class="card"><h1>Tu día, paso a paso</h1><ol class="pasos"><li>Al recibir el carro, toma la foto de las millas.</li><li>Cada salida es aparte: lleva solo las flores de esa salida y sal a la hora que marca.</li><li>Al terminar cada salida, vuelve al taller, toca <b>Llegué al warehouse</b> y ayuda hasta la próxima.</li><li>Avísale al cliente por WhatsApp: el mensaje ya sale escrito.</li><li>Toca <b>Iniciar delivery</b>: se abre Google Maps con la dirección.</li><li>Si la orden debe dinero, al llegar manda la foto del ramo y espera que te aprueben el pago.</li><li>Entrega, toma la foto y toca <b>Ya entregué</b>.</li><li>Manda la foto al grupo antes de seguir.</li><li>Al terminar, toma otra vez la foto de las millas.</li></ol></section><section class="card"><h2>Al entregar</h2><ol class="pasos">${R.instrucciones.map((x) => `<li>${esc(x)}</li>`).join("")}</ol></section><section class="card"><h2>Si hay un problema con una orden de Gaby Flowers</h2>${contactos("gaby", "Hola, tengo un problema con una entrega de Gaby Flowers: ")}</section><section class="card"><h2>Si es de ABBA Roses</h2>${contactos("abba", "Hola, tengo un problema con una entrega de ABBA Roses: ")}</section><section class="card"><p class="mut">Tu turno es de ${hora(R.horario[0])} a ${hora(R.horario[1])}. Si te quedas sin señal, sigue normal: todo se guarda y sube solo.</p><button class="btn" type="button" data-a="salir">Salir de la cuenta</button></section>`;
 
   function pintar() {
     if (!token) return entrar(R ? "Entra otra vez para seguir." : "");
@@ -311,16 +316,20 @@
     else if (d.a === "volver") { pant = null; pintar(); }
     else if (d.a === "listo") terminar(); else if (d.a === "sinFoto") terminar(true);
     else if (d.a === "recargar") traer();
-    else if (d.a === "empezar") { b.disabled = true; try { await api("/viaje/empezar", { ids: R.plan.viajes[0].paradas.map((x) => x.id) }); cargado = {}; } catch (x) { avisar(x.message, true); } await traer(); scrollTo(0, 0); }
+    else if (d.empezar) { // el enlace abre Google Maps; la salida se guarda en el teléfono y sube sola, también sin señal
+      const v = R.plan.viajes[0], ids = v.paradas.map((x) => x.id); R.plan.viajes = R.plan.viajes.slice(1); R.activa = { dia: R.hoy, ids, t: Date.now(), regresa: v.regresa, paradas: v.paradas }; R.vuelta = null; cargado = {};
+      await hacer([{ ruta: "/viaje/empezar", cuerpo: { ids, boton: 1 } }, { ruta: "/parada/iniciar", cuerpo: { id: ids[0] } }]); pintar(); scrollTo(0, 0);
+    }
+    else if (d.a === "llegue") { R.vuelta = null; await hacer([{ ruta: "/viaje/llegue", cuerpo: {} }]); R.activa = null; avisar("Listo, quedó anotado que llegaste."); pintar(); scrollTo(0, 0); }
     else if (d.a === "salir") { if (cola.length) return avisar("Espera a que suba lo pendiente antes de salir.", true); try { const s = await (await navigator.serviceWorker.getRegistration("/repartidor/")).pushManager.getSubscription(); await api("/avisos/baja", { endpoint: s.endpoint }); await s.unsubscribe(); } catch (x) {} token = R = null; p("token", null); p("ruta", null); pintar(); }
   });
   document.addEventListener("change", async (e) => {
     const i = e.target;
-    if (i.dataset.carga) { cargado[i.dataset.carga] = i.checked; const v = R.plan.viajes[0]; app.querySelector('[data-a="empezar"]').disabled = !v.paradas.every((o) => cargado[o.id]); return; }
+    if (i.dataset.carga) { cargado[i.dataset.carga] = i.checked; return pintar(); }
     if (i.type !== "file" || !i.files[0]) return;
     let b; try { b = await achicar(i.files[0]); } catch (x) { return avisar("Esa foto no se pudo leer. Toma otra.", true); }
     if (i.id === "fEnt") { pant.recibio = $("recibio").value; if ($("cobro")) pant.cobro = $("cobro").value; pant.fotos.push(b); return pintar(); }
-    if (i.id === "fPago") { const o = R.activa.paradas.map(conCola).find((x) => x.estado === "en_camino"); if (!o) return; fotoPago.set(o.id, b); await hacer([{ ruta: "/foto?tipo=pago&orden=" + encodeURIComponent(o.id), foto: b, orden: o.id, pago: 1 }, { ruta: "/parada/pago", cuerpo: { id: o.id } }]); return pintar(); }
+    if (i.id === "fPago") { const o = R.activa.paradas.map((o) => conCola(o)).find((x) => x.estado === "en_camino"); if (!o) return; fotoPago.set(o.id, b); await hacer([{ ruta: "/foto?tipo=pago&orden=" + encodeURIComponent(o.id), foto: b, orden: o.id, pago: 1 }, { ruta: "/parada/pago", cuerpo: { id: o.id } }]); return pintar(); }
     const t = tablero; Object.assign(t, { url: urlDe(b), leyendo: true, foto: null, leido: null, err: "", confirmar: false }); pintar();
     try { const r = await api("/millas/leer", b, true); Object.assign(t, { foto: r.foto, leido: r.leido, n: r.leido || "" }); } catch (x) { t.err = x.message; t.url = null; }
     t.leyendo = false; if (tablero === t) pintar();

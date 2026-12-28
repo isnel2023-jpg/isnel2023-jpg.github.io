@@ -35,8 +35,7 @@ npx wrangler secret put INICIAL
   (`POST /sync`). Entran las de Gaby Flowers y ABBA Roses que llevan delivery; no entran los eventos ni las de Houston.
 - **Entregada:** el repartidor la marca y el portal que esté abierto la guarda como entregada en la orden.
 - **Cobro a Gaby Flowers:** se cobran las millas (solo ida) que el vendedor escribe al crear la orden, por la
-  tarifa. Se congela al entregar. Si la orden no trae millas, se usan las del mapa. El panel avisa cuando las dos
-  son muy distintas.
+  tarifa. Se congela al entregar. Si la orden no trae millas, se usan las del mapa.
 - **Calendario al crear la orden:** `POST /agenda/consulta` devuelve el día por horas con las entregas de las dos
   empresas y dice en qué horas la nueva se une sola a una ruta. Se pinta en los huecos `[data-ecal]` de las hojas.
 - **Qué sale junto:** solo entregas pedidas con hasta `juntar` minutos de diferencia (60) y cerca o para el mismo lado.
@@ -53,6 +52,8 @@ npx wrangler secret put INICIAL
   esa empresa (Ajustes). La foto sale también por el bot, con botones para cobrarle al cliente, "Ya pagó" y "Que reciba
   cash", y en el panel. "Ya entregué" aparece cuando responden, o cuando él marca lo que le dijeron por teléfono. El
   cash queda como pendiente hasta que diga que lo entregó a la persona puesta en Ajustes.
+- **Horas de cada salida:** "Iniciar delivery", "Ya entregué" y "Llegué al warehouse" quedan en `viajes` con su hora y salen
+  por Telegram a los chats que ven todo. El cron avisa si un paso lleva más de lo que da el mapa más `demora` (Ajustes).
 - **Gasolina:** el repartidor la pide, el administrador toca "Ya se los di" y queda anotada.
 - **Cambios de una orden ya subida:** el vendedor de Gaby toca "Avisar a Isnel" en el calendario (`POST /agenda/cambio`).
   Una dirección nueva pide las millas exactas otra vez, la ve el repartidor y queda como aviso en el panel hasta marcar "Visto".
