@@ -701,6 +701,7 @@ Es la #${lt(o.src.no)} de ${NOMBRE[o.src.marca]}, debe $${o.src.saldo}. Respónd
   cambiarHora(yo, b) {
     const o = this.orden(b.id), h = leerHora(b.hora); if (!o || o.estado !== "pendiente") throw new Fallo(409, "no", "Esa entrega ya salió o ya no está.");
     if (yo.rol !== "admin" && !yo.marcas.includes(NOMBRE[o.src.marca].toLowerCase())) throw new Fallo(403, "forbidden", "Esa orden es de la otra empresa.");
+    if (yo.rol !== "admin" && o.src.marca === "abba" && yo.marcas.includes("gaby flowers")) throw new Fallo(403, "forbidden", "La hora de los deliveries de ABBA solo la cambia ABBA.");
     if (this.activa()?.ids.includes(o.id)) throw new Fallo(409, "no", "Esa entrega ya va en el carro.");
     if (!h) throw new Fallo(400, "invalid", "Escribe la hora, por ejemplo 4:00 pm.");
     o.ov = { ...(o.ov || {}), hora: txt(b.hora, 40) }; o.cambios = [...(o.cambios || []), { t: Date.now(), quien: yo.nombre, txt: "Hora: " + txt(b.hora, 40) }].slice(-20);

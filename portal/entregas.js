@@ -154,6 +154,12 @@
   function portal(cfg) {
     const marcas = (cfg.brands || []).filter((b) => /^(gaby flowers|abba roses)$/i.test(b)); if (!marcas.length) return;
     const view = document.getElementById("view"); if (!view) return;
+    // Quien vende Gaby Flowers no cambia la hora de los deliveries de ABBA (Isnel, 28 dic 2026). El administrador sí puede.
+    const mias = marcas.map((b) => (/gaby/i.test(b) ? "gaby" : "abba")), sinHoraAbba = mias.includes("gaby"), cuales = sinHoraAbba ? ["gaby"] : mias;
+    if (sinHoraAbba && !Lion.viewing) new MutationObserver(() => {
+      const h = document.getElementById("enH"); if (!h || h.disabled) return; // la hoja “Cambiar entrega” solo existe en las órdenes de ABBA
+      h.disabled = true; h.insertAdjacentHTML("afterend", '<p class="muted" style="margin:0;font-size:.88rem">La hora de los deliveries de ABBA solo la cambia ABBA.</p>');
+    }).observe(document.body, { childList: true, subtree: true });
     const caja = document.createElement("div"); caja.className = "wrap"; caja.id = "entregasBox"; caja.hidden = true; view.before(caja);
     let ids = [], A = null, abierto = innerWidth > 700, avisados = "", consulta = "", t = null, ocupado = false;
     const pintar = () => {
@@ -165,7 +171,7 @@
       caja.innerHTML = `<section class="panel" style="margin-bottom:16px"><details ${abierto ? "open" : ""}><summary style="cursor:pointer"><b>🚚 Calendario de deliveries</b> <span class="muted">· hoy ${n(A.hoy)} · mañana ${n(sumar(A.hoy, 1))}</span>${A.avisos.length ? ` <span class="pill warn">${A.avisos.length} para juntar</span>` : ""}</summary><div style="display:grid;gap:14px;margin-top:14px">${agendaHtml(A, consulta)}</div></details></section>`;
       caja.querySelector("details").ontoggle = (e) => { abierto = e.target.open; };
     };
-    const cargar = async () => { A = await api("/agenda"); if (Lion.viewing) A.marcas = marcas.map((b) => (/gaby/i.test(b) ? "gaby" : "abba")); pintar(); };
+    const cargar = async () => { A = await api("/agenda"); A.marcas = cuales; pintar(); };
     const sincronizar = async () => {
       if (ocupado || document.hidden || !Lion.token) return; ocupado = true;
       try {
