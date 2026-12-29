@@ -169,7 +169,9 @@
 
   function renderResumen() {
     const co = D.settings.cutoff;
-    $("#cutoffCard").hidden = !co;
+    const zero = D.settings.zero;
+    $("#cutoffCard").hidden = !co && !zero;
+    if (zero && !co) $("#cutoffCard").innerHTML = `<b>🌱 Empezamos de cero el ${esc(new Date(zero.at).toLocaleString("es", { day: "numeric", month: "long", hour: "numeric", minute: "2-digit" }))}</b> con <b style="color:var(--gold)">${money(zero.balance)}</b> en el banco. Solo cuenta lo que entra y sale desde ahí.`;
     if (co) $("#cutoffCard").innerHTML = `<b>🔒 Cierre ${esc(co.from || "")} → ${esc(addD(co.date, -1))}</b>: ganancia <b style="color:var(--gold)">${money(co.profit)}</b>, pasada a ahorro. Desde el ${esc(co.date)} se cuenta de nuevo con base de ${money(co.base || 0)}.`;
     const r = range(st.per, st.off), p = range(st.per, st.off - 1);
     $("#perLabel").textContent = r.label;
@@ -463,7 +465,8 @@
         ? `<div class="stack"><p class="muted">Llaves guardadas (${esc(pl.client_id)}) · modo <b>${pl.env === "production" ? "real" : "prueba"}</b></p>
            <button class="btn gold" id="plaidLink">${accs.length ? "Conectar otra cuenta" : "Conectar mi banco"}</button>
            <button class="link" id="plaidEdit">Cambiar llaves</button>
-           ${accs.length && (D.tx.some((t) => t.source === "manual") || D.settings.bankFrom !== (BR.bankFrom || "2000-01-01")) ? `<button class="btn" id="bankOnly">🏦 Usar solo el banco (borra lo anotado a mano y trae todo el historial)</button>` : ""}</div>`
+           ${accs.length && (D.tx.some((t) => t.source === "manual") || D.settings.bankFrom !== (BR.bankFrom || "2000-01-01")) ? `<button class="btn" id="bankOnly">🏦 Usar solo el banco (borra lo anotado a mano y trae todo el historial)</button>` : ""}
+           ${BR.orders && accs.length ? (D.settings.zero ? `<button class="link" id="zeroUndo">Deshacer el empezar en cero</button>` : `<button class="btn" id="zeroBtn">🌱 Empezar en cero desde ahora</button><p class="muted">Quita todo lo anotado hasta este momento y deja solo el saldo del banco. Se puede deshacer.</p>`) : ""}</div>`
         : "") +
       `<form class="stack" id="plaidForm" ${pl.configured ? "hidden" : ""}>
         <ol class="howto"><li>Crea cuenta gratis en <a href="https://dashboard.plaid.com/signup" target="_blank" rel="noopener">dashboard.plaid.com</a> y pide el plan <b>Trial</b> (gratis, hasta 10 bancos).</li><li>En <b>Developers → Keys</b> copia el <i>client_id</i> y el <i>secret</i> de Production.</li></ol>
@@ -670,6 +673,16 @@
         await load(); render();
         toast(`🏦 Listo: borré ${r.dropped} anotados a mano y bajé ${r.sync.added + r.sync.modified} del banco`);
       } catch (err) { toast(err.message); b.disabled = false; }
+    }
+    if (id === "zeroBtn" || id === "zeroUndo") {
+      const b = e.target, undo = id === "zeroUndo";
+      if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = undo ? "¿Seguro? Toca otra vez para devolver lo de antes" : "¿Seguro? Toca otra vez para dejar todo en cero"; return; }
+      b.disabled = true; b.textContent = "Un momento…";
+      try {
+        const r = await call("/zero", { body: undo ? { undo: true } : {} });
+        await load(); D.settings = r.settings; if (!undo) D.tx = []; render(); renderSettings();
+        toast(undo ? `Listo: volvieron ${r.restored} movimientos` : `🌱 En cero, con ${money(r.balance)} en el banco`);
+      } catch (err) { toast(err.message); renderSettings(); }
     }
     if (id === "logout") logout();
   });
