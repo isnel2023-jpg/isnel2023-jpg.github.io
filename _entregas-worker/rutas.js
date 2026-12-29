@@ -32,7 +32,9 @@ const limpio = (s, n = 200) => String(s ?? "").replace(/\s+/g, " ").trim().slice
 export function leerEntrega(s) {
   const marca = MARCAS[limpio(s && s.brand).toLowerCase()];
   if (!marca) return null;
-  const a = s.abba || {}, notas = String(s.notes || ""), texto = notas + "\n" + String(s.orderText || "");
+  const a = s.abba || {};
+  // un domicilio añadido después (“Añadir extra”) trae la dirección, la hora y las millas en su concepto, y manda sobre las notas
+  const notas = [...(s.addons || []).filter((e) => e && e.kind === "delivery" && /Domicilio:/i.test(e.concept || "")).map((e) => e.concept).reverse(), s.notes || ""].join("\n"), texto = notas + "\n" + String(s.orderText || "");
   if (a.ciudad === "houston" || /· houston\s*$/i.test(String(s.product || ""))) return null; // el carro está en Miami
   const base = {
     marca, no: limpio(s.orderNo, 30), cliente: limpio(s.client, 120), tel: limpio(s.phone, 40), producto: limpio(s.product, 200),
