@@ -312,6 +312,7 @@ function publicSettings(s) {
     clients: s.clients,
     bankFrom: s.bankFrom || B.bankFrom,
     cutoff: s.cutoff || null,
+    zero: s.zero || null,
     emailFeed: { ready: !!s.ingestKey, masks: s.accountMasks || [], lionMail: s.lionMail || "", last: s.lastEmail || null, sheets: B.orders ? s.sheets || [] : undefined, lastOrders: B.orders ? s.lastOrders || null : undefined },
     email: s.email || "",
     emailReady: !!s.resendKey,
@@ -393,6 +394,33 @@ function fromPlaid(t) {
   };
 }
 
+// Empezar en cero: lo que había se guarda aparte (archivo) y deja de contar. El banco vuelve a mandar esos
+// mismos movimientos cuando los confirma, con otro id: aquí se reconocen para que no entren como nuevos.
+const allIds = (t) => [t.id, t.pendingId, t.emailId, t.depAlert, t.zelleMail].filter(Boolean);
+const getOld = (env) => getJ(env, "archive", null);
+const oldIds = (arch) => new Set(arch ? arch.rows.flatMap(allIds) : []);
+const plainName = (x) => String(x.merchant || x.name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+function takeOld(arch, n) {
+  if (!arch) return false;
+  const put = (i) => {
+    const o = arch.rows[i];
+    for (const k of ["tag", "client", "note", "orders", "sales", "manualTag", "auto", "notified", "asked", "splits", "emailId", "depAlert", "zelleMail", "zelleLion", "order"]) if (o[k] !== undefined) n[k] = o[k];
+    if (o.source === "correo") n.emailId = o.id;
+    arch.rows[i] = n;
+    arch.dirty = true;
+    return true;
+  };
+  let i = arch.rows.findIndex((o) => o.id === n.id || (n.pendingId && o.id === n.pendingId));
+  if (i >= 0) return put(i);
+  if (n.date < arch.date) { arch.rows.push(n); arch.dirty = true; return true; }
+  // el banco quitó el pendiente y lo confirma sin decir cuál era
+  i = arch.rows.findIndex((o) => o.gone && Math.abs(o.amount - n.amount) < 0.005 && Math.abs(dayN(o.date) - dayN(n.date)) <= 6 && plainName(o) === plainName(n) && !otherPerson(o, n));
+  if (i >= 0) return put(i);
+  // ya se había visto por correo
+  i = arch.rows.findIndex((o) => o.source === "correo" && sameMove(o, n) && !otherPerson(o, n));
+  return i >= 0 ? put(i) : false;
+}
+
 // Antes de guardar, se juntan los cambios que hicieron otros mientras tanto (etiquetas a mano, movimientos nuevos)
 async function mergeLatest(env, txs, removedIds) {
   const latest = await getJ(env, "tx", []);
@@ -406,6 +434,9 @@ async function mergeLatest(env, txs, removedIds) {
       delete t.auto; delete t.asked;
     }
   }
+  // KV puede devolver por un rato la lista de antes de empezar en cero
+  const old = oldIds(await getOld(env));
+  if (old.size) txs = txs.filter((t) => !old.has(t.id));
   return txs.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
 }
 
@@ -439,6 +470,9 @@ async function syncAllInner(env, opts = {}) {
   const store = await getJ(env, "plaid", { items: [] });
   if (!store.items.length) return { added: 0, modified: 0, removed: 0 };
   let txs = await getJ(env, "tx", []);
+  const arch = await getOld(env);
+  const wasOld = oldIds(arch);
+  if (arch) txs = txs.filter((t) => !wasOld.has(t.id));
   const byId = new Map(txs.map((t) => [t.id, t]));
   const fresh = []; // movimientos nuevos para avisar por Telegram
   const removedIds = new Set();
@@ -452,12 +486,15 @@ async function syncAllInner(env, opts = {}) {
       const r = await plaid(s, "/transactions/sync", { access_token: item.access_token, cursor: item.cursor || undefined, count: 500 });
       for (const t of r.removed) {
         const id = "p_" + t.transaction_id;
+        const o = arch && arch.rows.find((x) => x.id === id);
+        if (o) { o.gone = true; arch.dirty = true; }
         if (byId.has(id)) { removedNow.set(id, byId.get(id)); byId.delete(id); removedIds.add(id); removed++; }
       }
       for (const t of r.added.concat(r.modified)) {
         const n = fromPlaid(t);
         // lo anterior a bankFrom ya está en el libro (importado): no se duplica
         if (n.date < (s.bankFrom || B.bankFrom)) continue;
+        if (!byId.has(n.id) && !(n.pendingId && (byId.has(n.pendingId) || removedNow.has(n.pendingId))) && takeOld(arch, n)) continue;
         // cuando un pendiente se confirma, Plaid le cambia el id: se hereda lo que ya tenía
         let old = byId.get(n.id) || (n.pendingId && (byId.get(n.pendingId) || removedNow.get(n.pendingId)));
         // a veces el banco confirma un pendiente sin decir cuál era: mismo monto, mismo nombre, pocos días
@@ -513,6 +550,7 @@ async function syncAllInner(env, opts = {}) {
   // lo que ya había entrado sin etiqueta y ahora es obvio, deja de estar pendiente
   if (B.obvious) for (const t of txs) if (!t.manualTag && t.auto !== "regla" && t.amount < 0) { autoTag(t, s); if (t.auto === "regla") delete t.asked; }
   // se guarda antes de avisar, para que otra sincronización no los vea como nuevos
+  if (arch && arch.dirty) { delete arch.dirty; await putJ(env, "archive", arch); }
   await putJ(env, "tx", txs);
   await putJ(env, "plaid", store);
   for (const t of txs) if (t.retryTg && t.retryTg <= 3 && !t.notified && !fresh.some((x) => x.id === t.id)) fresh.push(t);
@@ -706,14 +744,17 @@ async function ingestInner(env, items) {
   const orders = B.orders ? await getJ(env, "orders", []) : null;
   const mails = String(s.lionMail || "").split(/[,\s]+/).filter(Boolean);
   const forUs = (it) => { const where = `${it.from || ""} ${it.to || ""} ${String(it.text || it.body || "").slice(0, 3000)}`.toLowerCase(); return mails.some((m) => where.includes(m)); };
-  const ids = new Set(txs.flatMap((t) => [t.id, t.emailId, t.depAlert, t.zelleMail].filter(Boolean)));
+  const arch = await getOld(env);
+  const ids = new Set(txs.flatMap((t) => [t.id, t.emailId, t.depAlert, t.zelleMail].filter(Boolean)).concat([...oldIds(arch)]));
+  // un correo de antes de empezar en cero no cuenta; se guarda en el archivo para reconocerlo cuando llegue por el banco
+  const before = (it) => !!arch && Date.parse(it.date) < arch.at;
   const masks = (s.accountMasks || []).filter(Boolean);
   const fresh = [];
   let skipped = 0;
   for (const it of items.slice(0, 100)) {
     if (B.orders && isSquare(it)) {
       const q = forUs(it) ? parseSquare(it) : null;
-      if (!q || ids.has(q.id) || q.date < (s.bankFrom || B.bankFrom)) { skipped++; continue; }
+      if (!q || before(it) || ids.has(q.id) || q.date < (s.bankFrom || B.bankFrom)) { skipped++; continue; }
       txs.unshift(q); ids.add(q.id); fresh.push(q);
       continue;
     }
@@ -728,6 +769,10 @@ async function ingestInner(env, items) {
     // avisos de saldo, resumen o estado de cuenta no son movimientos
     if (/balance|saldo|summary|resumen|statement|estado de cuenta|scheduled|programad|overdrawn|sobregir|hold|retenci|not enough|insufficient|fondos insuficientes|submitted|recibimos tu dep|declin|denied|deneg|rechaz|not completed|no se complet|cancel|destinatario|recipient|perfil|profile/i.test(String(it.subject || ""))) { skipped++; continue; }
     if (t.date < (s.bankFrom || B.bankFrom)) { skipped++; continue; }
+    if (before(it)) {
+      if (!arch.rows.some((x) => sameMove(x, t) && !otherPerson(x, t))) { arch.rows.push(t); arch.dirty = true; }
+      ids.add(t.id); skipped++; continue;
+    }
     // Un Zelle de Lion llega dos veces por correo: el aviso de Zelle (con el nombre) y el de "depósito" (con la cuenta).
     // Se queda uno solo, con el nombre de quien envió.
     const isDep = !t.zelleLion && t.mask && t.amount > 0;
@@ -752,6 +797,7 @@ async function ingestInner(env, items) {
     ids.add(t.id);
     fresh.push(t);
   }
+  if (arch && arch.dirty) { delete arch.dirty; await putJ(env, "archive", arch); }
   let saved = await mergeLatest(env, txs, null);
   await putJ(env, "tx", saved);
   if (fresh.length && s.telegram && s.telegram.chat_id) {
@@ -1774,6 +1820,36 @@ async function handle(req, env) {
     if (p === "/sync" && req.method === "POST") return json(req, { ok: true, sync: await syncAll(env) });
 
     // Usar solo lo que dice el banco: borra lo anotado a mano y vuelve a bajar todo el historial que dé Plaid.
+    // Empezar en cero (o deshacerlo). No borra nada: lo de antes queda en el archivo.
+    if (p === "/zero" && req.method === "POST") {
+      if (!body.undo) await syncAll(env, { quiet: true }); // primero lo último que tenga el banco
+      const done = await withLock(env, async () => {
+        const s = await settings(env);
+        const old = await getOld(env);
+        const seen = oldIds(old);
+        const txs = (await getJ(env, "tx", [])).filter((t) => !seen.has(t.id));
+        if (body.undo) {
+          if (!old) return { restored: 0 };
+          delete s.zero;
+          const rows = old.rows.map((t) => { const x = Object.assign({}, t); delete x.gone; return x; });
+          await putJ(env, "archive", null);
+          await putJ(env, "tx", txs.concat(rows).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)));
+          await putJ(env, "settings", s);
+          return { restored: rows.length };
+        }
+        const store = await getJ(env, "plaid", { items: [] });
+        const balance = r2(store.items.flatMap((i) => i.accounts || []).reduce((a, x) => a + (x.available ?? x.current ?? 0), 0));
+        const arch = { at: Date.now(), date: today(), rows: (old ? old.rows : []).concat(txs) };
+        await putJ(env, "archive", arch);
+        await putJ(env, "tx", []);
+        s.zero = { at: new Date(arch.at).toISOString(), date: arch.date, balance };
+        await putJ(env, "settings", s);
+        return { archived: txs.length, balance };
+      });
+      if (!done) return fail(req, 409, "busy", "Estoy revisando el banco en este momento. Prueba otra vez en un minuto.");
+      return json(req, Object.assign({ ok: true, settings: publicSettings(await settings(env)) }, done));
+    }
+
     if (p === "/resync" && req.method === "POST") {
       const s = await settings(env);
       const from = /^\d{4}-\d{2}-\d{2}$/.test(body.from || "") ? body.from : "2000-01-01";
