@@ -242,25 +242,31 @@ export class Entregas extends DurableObject {
     // el apartamento confunde al buscador; en Google Maps sí se manda la dirección completa
     let q = dir.replace(/,?\s*(?:\b(?:apt|apto|apartamento|unit|suite|ste|ph)\b\.?\s*#?|#)\s*[\w-]+/gi, "").trim();
     if (!/\b(FL|Florida)\b/i.test(q)) q = z ? q.replace(z, "FL " + z) : q + (q.includes(",") ? ", FL" : ", Miami, FL");
+    // Si no aparece (nombres de edificio, sin ciudad), se prueba solo con la calle. Sin ciudad ni ZIP se supone Miami y queda como aproximada, para confirmarla.
+    const calle = (dir.match(/\d{1,6}\s+[^,·\n]*[a-záéíóúñ][^,·\n]*/i) || [""])[0].replace(/\s*\b(?:apt|apto|apartamento|unit|suite|ste|ph)\b.*$|\s*#.*$/i, "").trim();
+    const resto = dir.toLowerCase().replace(calle.toLowerCase(), " "), ciudad = k ? k[2] : [...new Set(Object.values(ZIPS).map((x) => x[2]))].filter((c) => c && resto.includes(c.toLowerCase())).sort((x, y) => y.length - x.length)[0];
+    const pruebas = [q]; if (calle) pruebas.push(`${calle}, ${ciudad || "Miami"}, FL${z ? " " + z : ""}`);
     let g = null, error = false;
     try {
-      if (a.googleKey) {
-        const j = await (await fetch(`https://maps.googleapis.com/maps/api/geocode/json?components=country:US&address=${encodeURIComponent(q)}&key=${encodeURIComponent(a.googleKey)}`, { signal: AbortSignal.timeout(8000) })).json();
-        if (j.status !== "OK" && j.status !== "ZERO_RESULTS") throw new Error("google " + j.status);
-        const x = (j.results || [])[0], c = (t) => ((x.address_components.find((y) => y.types.includes(t)) || {}).long_name || "");
-        if (x && !x.types.some((t) => /^(locality|administrative|country)/.test(t))) g = { p: [x.geometry.location.lat, x.geometry.location.lng], zona: c("locality") || c("sublocality"), zip: c("postal_code"), aprox: x.types.includes("postal_code") };
-      } else {
-        const r = await fetch(`https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?benchmark=Public_AR_Current&format=json&address=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(8000) });
-        if (!r.ok) throw new Error("censo " + r.status);
-        const x = ((await r.json()).result?.addressMatches || []).find((m) => m.addressComponents?.state === "FL");
-        if (x) g = { p: [x.coordinates.y, x.coordinates.x], zona: (x.addressComponents.city || "").toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase()), zip: x.addressComponents.zip || z };
-      }
+      for (const x of pruebas) if (!g) { g = await this.enMapa(x, a, z); if (g && x !== q && !ciudad) g.aprox = true; }
     } catch (e) { console.warn("buscar dirección:", e.message); error = true; }
     if (!g && k) g = { p: [k[0], k[1]], zona: k[2], zip: z, aprox: true };
     if (!g) g = { no: true };
     if (error || g.no || g.aprox) g.reintentar = Date.now() + (error ? 6e5 : 864e5);
     this.sql.exec("INSERT OR REPLACE INTO geo VALUES(?,?)", dir.toLowerCase(), JSON.stringify(g));
     return g;
+  }
+  async enMapa(q, a, z) {
+    if (a.googleKey) {
+      const j = await (await fetch(`https://maps.googleapis.com/maps/api/geocode/json?components=country:US&address=${encodeURIComponent(q)}&key=${encodeURIComponent(a.googleKey)}`, { signal: AbortSignal.timeout(8000) })).json();
+      if (j.status !== "OK" && j.status !== "ZERO_RESULTS") throw new Error("google " + j.status);
+      const x = (j.results || [])[0], c = (t) => ((x.address_components.find((y) => y.types.includes(t)) || {}).long_name || "");
+      return x && !x.types.some((t) => /^(locality|administrative|country)/.test(t)) ? { p: [x.geometry.location.lat, x.geometry.location.lng], zona: c("locality") || c("sublocality"), zip: c("postal_code"), aprox: x.types.includes("postal_code") } : null;
+    }
+    const r = await fetch(`https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?benchmark=Public_AR_Current&format=json&address=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) throw new Error("censo " + r.status);
+    const x = ((await r.json()).result?.addressMatches || []).find((m) => m.addressComponents?.state === "FL");
+    return x ? { p: [x.coordinates.y, x.coordinates.x], zona: (x.addressComponents.city || "").toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase()), zip: x.addressComponents.zip || z } : null;
   }
   async ubicar() {
     const a = this.ajustes();
@@ -319,7 +325,7 @@ export class Entregas extends DurableObject {
     const os = this.ordenes(dia, dia).filter((o) => this.viva(o) && o.estado === "pendiente" && !enViaje.includes(o.id));
     for (const o of os) await this.buscar(this.ef(o).direccion);
     const ps = [], sin = [];
-    for (const o of os) { const p = this.parada(o, a); if (p) ps.push(p); else sin.push({ id: o.id, falta: this.ef(o).direccion ? "No encontré la dirección" : "Falta la dirección" }); }
+    for (const o of os) { const p = this.parada(o, a); if (p) ps.push(p); else sin.push({ id: o.id, falta: this.ef(o).direccion ? "El mapa no encontró la dirección: revisa la ciudad y el ZIP" : "Falta la dirección" }); }
     const b = this.punto(a.base);
     if (!b || b.no) return { viajes: [], sin: sin.concat(ps.map((p) => ({ id: p.id, falta: "" }))), aviso: a.base ? "No encontré la dirección del taller. Revísala en Ajustes." : "Falta poner la dirección del taller en Ajustes." };
     let inicio = a.inicio;
