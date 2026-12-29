@@ -209,7 +209,7 @@ marca: "gaby" for Gaby Flowers, "abba" for ABBA Roses (also written Ava or Abba)
     ag = ag || (await this.verAgenda()); const de = (i) => ag.ordenes.find((x) => x.id === i), nom = (x) => `#${h(x.no)} de ${x.empresa}${x.zona ? " en " + h(x.zona) : ""}`, l = [];
     const x = de(id); if (!x) return "";
     const v = (ag.dias[x.dia]?.viajes || []).find((y) => y.paradas.some((p) => p.id === id)), p = v && v.paradas.find((y) => y.id === id);
-    if (!v) return ag.dias[x.dia]?.sin.includes(id) && !this.punto(this.ef(this.orden(id)).direccion)?.p ? "⚠️ Falta la dirección completa para meterla en la ruta." : "";
+    if (!v) return ag.dias[x.dia]?.sin.includes(id) && !this.punto(this.ef(this.orden(id)).direccion)?.p ? (this.ef(this.orden(id)).direccion ? "⚠️ La orden tiene dirección, pero el mapa no la encontró. Revisa la ciudad y el ZIP para meterla en la ruta." : "⚠️ Falta la dirección para meterla en la ruta.") : "";
     const otras = v.paradas.filter((y) => y.id !== id).map((y) => de(y.id)).filter(Boolean);
     l.push(otras.length ? `🔗 Sale junto con ${otras.map(nom).join(" y ")}. El carro sale a las ${h12(v.sale)}.` : `Sale sola a las ${h12(v.sale)}.`);
     if (p.tarde > 2) l.push(`⚠️ Llegaría unos ${p.tarde} minutos tarde.`);
@@ -226,7 +226,7 @@ marca: "gaby" for Gaby Flowers, "abba" for ABBA Roses (also written Ava or Abba)
     const ag = await this.verAgenda();
     for (const o of os) {
       const e = this.ef(o), z = this.resumen(o), botones = [], rec = await this.recomendar(o.id, ag, botones);
-      await this.publicar(o.src.marca, [`🚚 <b>Delivery nuevo · ${EMP[o.src.marca]} #${h(o.src.no)}</b>`, `📅 ${e.dia ? h(diaTxt(e.dia, d)) : "Sin día"}${e.hora ? " · " + h(this.horaTg(e.hora)) : ""}`, `📍 ${h([z.zona, z.zip].filter(Boolean).join(" ") || "Falta la dirección")}`, o.src.producto && `💐 ${h(o.src.producto)}`, rec && "\n" + rec].filter(Boolean).join("\n"), botones);
+      await this.publicar(o.src.marca, [`🚚 <b>Delivery nuevo · ${EMP[o.src.marca]} #${h(o.src.no)}</b>`, `📅 ${e.dia ? h(diaTxt(e.dia, d)) : "Sin día"}${e.hora ? " · " + h(this.horaTg(e.hora)) : ""}`, `📍 ${h([z.zona, z.zip].filter(Boolean).join(" ") || e.direccion || "Falta la dirección")}`, o.src.producto && `💐 ${h(o.src.producto)}`, rec && "\n" + rec].filter(Boolean).join("\n"), botones);
       // a la otra empresa solo se le dice que comparten ruta, sin datos del cliente
       const v = (ag.dias[e.dia]?.viajes || []).find((y) => y.paradas.some((p) => p.id === o.id)), otra = v && ag.ordenes.find((y) => y.marca !== o.src.marca && v.paradas.some((p) => p.id === y.id));
       if (otra) for (const c of this.bot().chats) if (c.rol === otra.marca) await this.decir(c.id, `🔗 Un delivery de ${EMP[o.src.marca]}${z.zona ? " en " + h(z.zona) : ""} va en la misma ruta que tu #${h(otra.no)}. El carro sale a las ${h12(v.sale)} (${h(diaTxt(e.dia, d))}).`);

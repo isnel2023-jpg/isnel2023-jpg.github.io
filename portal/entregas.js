@@ -42,7 +42,7 @@
   function agendaHtml(A, consulta) {
     const fila = (o) => {
       const d = A.dias[o.dia] || { viajes: [], sin: [] }, vi = d.viajes.findIndex((v) => v.paradas.some((p) => p.id === o.id)), p = vi >= 0 ? d.viajes[vi].paradas.find((x) => x.id === o.id) : null, mia = A.marcas.includes(o.marca);
-      const est = o.estado === "en_camino" ? '<span class="pill on">En camino</span>' : d.sin.includes(o.id) ? '<span class="pill bad">Falta la dirección</span>' : p ? `<span class="pill">Ruta ${vi + 1} · llega ${hora(p.llega)}</span>${p.tarde > 2 ? ` <span class="pill bad">${p.tarde} min tarde</span>` : ""}${p.fuera ? ' <span class="pill bad">Fuera del turno</span>' : ""}` : "";
+      const est = o.estado === "en_camino" ? '<span class="pill on">En camino</span>' : d.sin.includes(o.id) ? '<span class="pill bad">Revisa la dirección</span>' : p ? `<span class="pill">Ruta ${vi + 1} · llega ${hora(p.llega)}</span>${p.tarde > 2 ? ` <span class="pill bad">${p.tarde} min tarde</span>` : ""}${p.fuera ? ' <span class="pill bad">Fuera del turno</span>' : ""}` : "";
       return `<div class="row" style="flex-wrap:wrap"><div class="main" style="flex:1 1 190px"><div class="t" style="white-space:normal">${o.hora == null ? "Sin hora" : (o.desde != null ? hora(o.desde) + " a " : "") + hora(o.hora)} · ${esc([o.zona, o.zip].filter(Boolean).join(" ") || "zona sin confirmar")}</div><div class="s" style="white-space:normal">${sello(o.marca)} #${esc(o.no || "s/n")} ${est}</div></div>${mia && o.marca === "gaby" && o.estado === "pendiente" ? `<div class="acts"><button class="btn sm" type="button" data-ehora="${esc(o.id)}">Cambiar hora</button>${A.admin ? "" : `<button class="btn sm" type="button" data-ecambio="${esc(o.id)}" data-no="${esc(o.no || "s/n")}">Avisar a Isnel</button>`}</div>` : ""}</div>`;
     };
     // calendario: un día a la vez, hora por hora, con las entregas de las dos empresas
@@ -193,7 +193,7 @@
     // “Subir orden” de Gaby: si lleva delivery, van la dirección y las millas exactas. Sin eso no se guarda.
     document.addEventListener("submit", (e) => {
       const f = e.target, mi = f.querySelector && f.querySelector('input[id$="Mi"]'), d = mi && datosOrden(f); if (!d || d.marca !== "gaby") return;
-      const dir = f.querySelector('input[id$="Dir"]'), falta = !dir.value.trim() ? [dir, "Falta la dirección del delivery."] : !(Number(mi.value) > 0) ? [mi, "Pon las millas exactas del delivery, solo ida."] : null;
+      const dir = f.querySelector('input[id$="Dir"]'), falta = !dir.value.trim() ? [dir, "Falta la dirección del delivery."] : !/\b3[234]\d{3}\b/.test(dir.value.replace(/^\s*\d+/, "")) ? [dir, "Ponle la ciudad y el ZIP (5 números) a la dirección. Sin eso no entra en la ruta."] : !(Number(mi.value) > 0) ? [mi, "Pon las millas exactas del delivery, solo ida."] : null;
       if (falta) { e.preventDefault(); e.stopImmediatePropagation(); toast(falta[1]); falta[0].focus(); }
     }, true);
     document.addEventListener("click", (e) => { const b = e.target.closest("[data-ecalh],[data-ecalmi]"); if (b) poner(b); });
