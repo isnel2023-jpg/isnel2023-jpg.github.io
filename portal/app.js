@@ -827,6 +827,14 @@ No inventes datos que no aparezcan.${txt?"\n\nTexto de la orden:\n"+txt.slice(0,
     if(total<=0){toast("Pon el total de la orden");$("Total").focus();return}
     if($("Dir").value.trim()&&digits($("Phone").value).length<10){toast("Pon el celular del cliente: por ahí se le avisa que va su delivery");$("Phone").focus();return}
     if(pideMillas()&&nz($("Mi").value)<=0){toast("Pon las millas del delivery (solo ida)");$("Mi").focus();return}
+    // Gaby sin dirección: o lleva delivery y faltan los datos, o el cliente la recoge y hay que decirlo
+    if($("Mi")&&$("Brand").value==="Gaby Flowers"&&!$("Dir").value.trim()&&!/^\s*EVENTO:/i.test($("Notes").value)){
+      if(nz($("DelAmt").value)>0||nz($("Mi").value)>0||/Domicilio:/i.test($("Notes").value)){toast("Lleva delivery: pon la dirección y las millas en sus casillas");$("Dir").focus();return}
+      if(!/\brecoge\b|pick ?-?up/i.test($("Notes").value)){
+        if(!confirm("Esta orden no tiene dirección ni millas.\n\n¿El cliente la RECOGE en la tienda?\n\nAceptar: sí, la recoge.\nCancelar: lleva delivery, voy a poner la dirección y las millas.")){$("Dir").focus();return}
+        $("Notes").value=["Recoge en tienda",$("Notes").value.trim()].filter(Boolean).join(" · ");
+      }
+    }
     paid=Math.min(paid,total);
     const btn=$("Save");btn.disabled=true;btn.textContent="Subiendo…";
     let fileId=null,fileType=null;
@@ -992,14 +1000,32 @@ function addonModal(s){
     <div class="fld"><label for="adC">Qué pidieron</label><input id="adC" placeholder="Ej: Banda personalizada"></div>
     <div class="fld"><label for="adK">Tipo</label><select id="adK"><option value="extra">Extra</option><option value="delivery">Domicilio / delivery</option></select></div>
     <div class="fld"><label for="adA">Monto (USD)</label><input id="adA" type="number" min="0" step="0.01" placeholder="15"></div>
+    <div id="adEnt" hidden style="display:grid;gap:10px">
+      <div class="fld"><label for="adDir">Dirección completa, con ciudad y ZIP</label><input id="adDir" maxlength="200" placeholder="8420 NW 36th St Apt 210, Doral, FL 33166" autocomplete="off"></div>
+      <div class="fld"><label for="adRec">Quién recibe y su celular</label><input id="adRec" maxlength="100" placeholder="Ana Ruiz · 305 555 1234" autocomplete="off"></div>
+      <div class="fld"><label for="adHora">Hora de entrega</label><input id="adHora" maxlength="30" placeholder="2:00 pm" autocomplete="off"></div>
+      <div class="fld"><label for="adMi">Millas del delivery, solo ida (se le cobran a Gaby Flowers)</label><input id="adMi" type="number" inputmode="decimal" min="0" step="0.1" placeholder="8"></div></div>
     <label style="display:flex;gap:8px;align-items:center"><input id="adP" type="checkbox" checked> Ya lo pagó</label>
     <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" type="button" id="adNo">Cancelar</button><button class="btn ok" type="button" id="adOk">Añadir a la orden</button></div></div></div>`;
-  layer.querySelectorAll("[data-adq]").forEach(b=>b.onclick=()=>{document.getElementById("adC").value=b.dataset.adq;document.getElementById("adK").value=b.dataset.adk;document.getElementById("adA").focus()});
+  layer.querySelectorAll("[data-adq]").forEach(b=>b.onclick=()=>{document.getElementById("adC").value=b.dataset.adq;document.getElementById("adK").value=b.dataset.adk;verEnt();document.getElementById("adA").focus()});
+  // Un domicilio añadido a una orden de Gaby que no tenía millas también las lleva: viajan en el concepto y de ahí las lee el portal del repartidor
+  const sinMillas=s.brand==="Gaby Flowers"&&![s.notes,...(s.addons||[]).map(e=>e&&e.concept)].some(x=>/Millas del delivery:\s*\d/i.test(x||""));
+  const pideEnt=()=>sinMillas&&document.getElementById("adK").value==="delivery";
+  const verEnt=()=>{const b=document.getElementById("adEnt");b.hidden=!pideEnt();b.style.display=b.hidden?"none":"grid"};
+  document.getElementById("adK").onchange=verEnt;verEnt();
   document.getElementById("adNo").onclick=()=>{layer.innerHTML=""};
   document.getElementById("adOk").onclick=async()=>{
-    const concept=document.getElementById("adC").value.trim(),amt=nz(document.getElementById("adA").value),paidNow=document.getElementById("adP").checked,kind=document.getElementById("adK").value;
+    let concept=document.getElementById("adC").value.trim();const amt=nz(document.getElementById("adA").value),paidNow=document.getElementById("adP").checked,kind=document.getElementById("adK").value;
     if(!concept){document.getElementById("adC").focus();return}
     if(amt<=0){document.getElementById("adA").focus();return}
+    if(pideEnt()){
+      const g=(id)=>document.getElementById(id),l=(id)=>g(id).value.replace(/\s+/g," ").trim(),mal=(id,x)=>{toast(x);g(id).focus()};
+      if(!/\b3[234]\d{3}\b/.test(l("adDir").replace(/^\d+/,"")))return mal("adDir","Pon la dirección completa, con ciudad y ZIP");
+      if(digits(s.phone).length<10&&digits(l("adRec")).length<10)return mal("adRec","Pon el celular de quien recibe");
+      if(!l("adHora"))return mal("adHora","Pon la hora de entrega");
+      if(nz(l("adMi"))<=0)return mal("adMi","Pon las millas del delivery (solo ida)");
+      concept+=" · "+conEntrega("",l("adDir"),l("adRec"),l("adHora"),l("adMi"));
+    }
     layer.innerHTML="";
     const k=today(),t=Date.now(),sep=!!s.paidDay;
     const e={t,day:k,concept,kind,amount:amt,paidNow,sep,settledDay:sep&&paidNow?k:null};
