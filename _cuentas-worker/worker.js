@@ -1497,8 +1497,15 @@ async function buildReport(env, kind, refDate) {
     pFrom = addDays(pTo, -6);
     title = `Semana del ${from.slice(8)}/${from.slice(5, 7)} al ${to.slice(8)}/${to.slice(5, 7)}`;
   }
-  const cur = summarize(txs, s.tags, from, to);
-  const prev = summarize(txs, s.tags, pFrom, pTo);
+  let rows = txs;
+  if (s.zero && to < s.zero.date) {
+    // el periodo terminó antes de empezar en cero: se lee también del archivo (lo que cruza el cero solo cuenta lo nuevo)
+    const arch = await getOld(env);
+    if (arch) { const have = new Set(txs.flatMap(allIds)); rows = txs.concat(arch.rows.filter((t) => !allIds(t).some((k) => have.has(k)))); }
+    if (s.zero.cutoff && s.zero.cutoff.date) CUT = s.zero.cutoff.date;
+  }
+  const cur = summarize(rows, s.tags, from, to);
+  const prev = summarize(rows, s.tags, pFrom, pTo);
   const plaidStore = await getJ(env, "plaid", { items: [] });
   const balance = plaidStore.items.flatMap((i) => i.accounts || []).reduce((a, x) => a + (x.available ?? x.current ?? 0), 0);
   const rep = {
@@ -1829,12 +1836,18 @@ async function handle(req, env) {
         const seen = oldIds(old);
         const txs = (await getJ(env, "tx", [])).filter((t) => !seen.has(t.id));
         if (body.undo) {
-          if (!old) return { restored: 0 };
-          delete s.zero;
-          const rows = old.rows.map((t) => { const x = Object.assign({}, t); delete x.gone; return x; });
-          await putJ(env, "archive", null);
-          await putJ(env, "tx", txs.concat(rows).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)));
-          await putJ(env, "settings", s);
+          // orden seguro: primero se devuelven los movimientos, después se borra el archivo y al final el aviso de cero
+          let rows = [];
+          if (old) {
+            rows = old.rows.map((t) => { const x = Object.assign({}, t); delete x.gone; return x; });
+            await putJ(env, "tx", txs.concat(rows).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)));
+            await putJ(env, "archive", null);
+          }
+          if (s.zero) {
+            if (s.zero.cutoff) s.cutoff = s.zero.cutoff; // vuelve el cierre que había
+            delete s.zero;
+            await putJ(env, "settings", s);
+          }
           return { restored: rows.length };
         }
         const store = await getJ(env, "plaid", { items: [] });
@@ -1842,7 +1855,8 @@ async function handle(req, env) {
         const arch = { at: Date.now(), date: today(), rows: (old ? old.rows : []).concat(txs) };
         await putJ(env, "archive", arch);
         await putJ(env, "tx", []);
-        s.zero = { at: new Date(arch.at).toISOString(), date: arch.date, balance };
+        s.zero = { at: new Date(arch.at).toISOString(), date: arch.date, balance, cutoff: s.cutoff || (s.zero && s.zero.cutoff) || undefined };
+        delete s.cutoff; // desde cero ya no aplica el cierre de antes (se guarda para deshacer y para reportes viejos)
         await putJ(env, "settings", s);
         return { archived: txs.length, balance };
       });

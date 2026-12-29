@@ -466,7 +466,7 @@
            <button class="btn gold" id="plaidLink">${accs.length ? "Conectar otra cuenta" : "Conectar mi banco"}</button>
            <button class="link" id="plaidEdit">Cambiar llaves</button>
            ${accs.length && (D.tx.some((t) => t.source === "manual") || D.settings.bankFrom !== (BR.bankFrom || "2000-01-01")) ? `<button class="btn" id="bankOnly">🏦 Usar solo el banco (borra lo anotado a mano y trae todo el historial)</button>` : ""}
-           ${BR.orders && accs.length ? (D.settings.zero ? `<button class="link" id="zeroUndo">Deshacer el empezar en cero</button>` : `<button class="btn" id="zeroBtn">🌱 Empezar en cero desde ahora</button><p class="muted">Quita todo lo anotado hasta este momento y deja solo el saldo del banco. Se puede deshacer.</p>`) : ""}</div>`
+           ${accs.length ? (D.settings.zero ? `<button class="link" id="zeroUndo">Deshacer el empezar en cero</button>` : `<button class="btn" id="zeroBtn">🌱 Empezar en cero desde ahora</button><p class="muted">Quita todo lo anotado hasta este momento y deja solo el saldo del banco. Se puede deshacer.</p>`) : ""}</div>`
         : "") +
       `<form class="stack" id="plaidForm" ${pl.configured ? "hidden" : ""}>
         <ol class="howto"><li>Crea cuenta gratis en <a href="https://dashboard.plaid.com/signup" target="_blank" rel="noopener">dashboard.plaid.com</a> y pide el plan <b>Trial</b> (gratis, hasta 10 bancos).</li><li>En <b>Developers → Keys</b> copia el <i>client_id</i> y el <i>secret</i> de Production.</li></ol>
