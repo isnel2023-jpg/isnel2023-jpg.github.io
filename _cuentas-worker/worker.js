@@ -1497,8 +1497,15 @@ async function buildReport(env, kind, refDate) {
     pFrom = addDays(pTo, -6);
     title = `Semana del ${from.slice(8)}/${from.slice(5, 7)} al ${to.slice(8)}/${to.slice(5, 7)}`;
   }
-  const cur = summarize(txs, s.tags, from, to);
-  const prev = summarize(txs, s.tags, pFrom, pTo);
+  let rows = txs;
+  if (s.zero && pFrom < s.zero.date) {
+    // el periodo toca días de antes de empezar en cero: se leen también del archivo
+    const arch = await getOld(env);
+    if (arch) { const have = new Set(txs.flatMap(allIds)); rows = txs.concat(arch.rows.filter((t) => !allIds(t).some((k) => have.has(k)))); }
+    if (s.zero.cutoff && s.zero.cutoff.date) CUT = s.zero.cutoff.date;
+  }
+  const cur = summarize(rows, s.tags, from, to);
+  const prev = summarize(rows, s.tags, pFrom, pTo);
   const plaidStore = await getJ(env, "plaid", { items: [] });
   const balance = plaidStore.items.flatMap((i) => i.accounts || []).reduce((a, x) => a + (x.available ?? x.current ?? 0), 0);
   const rep = {
@@ -1830,6 +1837,7 @@ async function handle(req, env) {
         const txs = (await getJ(env, "tx", [])).filter((t) => !seen.has(t.id));
         if (body.undo) {
           if (!old) return { restored: 0 };
+          if (s.zero && s.zero.cutoff) s.cutoff = s.zero.cutoff; // vuelve el cierre que había
           delete s.zero;
           const rows = old.rows.map((t) => { const x = Object.assign({}, t); delete x.gone; return x; });
           await putJ(env, "archive", null);
@@ -1842,7 +1850,8 @@ async function handle(req, env) {
         const arch = { at: Date.now(), date: today(), rows: (old ? old.rows : []).concat(txs) };
         await putJ(env, "archive", arch);
         await putJ(env, "tx", []);
-        s.zero = { at: new Date(arch.at).toISOString(), date: arch.date, balance };
+        s.zero = { at: new Date(arch.at).toISOString(), date: arch.date, balance, cutoff: s.cutoff || (s.zero && s.zero.cutoff) || undefined };
+        delete s.cutoff; // desde cero ya no aplica el cierre de antes (se guarda para deshacer y para reportes viejos)
         await putJ(env, "settings", s);
         return { archived: txs.length, balance };
       });
