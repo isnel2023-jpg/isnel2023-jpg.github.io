@@ -1498,8 +1498,8 @@ async function buildReport(env, kind, refDate) {
     title = `Semana del ${from.slice(8)}/${from.slice(5, 7)} al ${to.slice(8)}/${to.slice(5, 7)}`;
   }
   let rows = txs;
-  if (s.zero && pFrom < s.zero.date) {
-    // el periodo toca días de antes de empezar en cero: se leen también del archivo
+  if (s.zero && to < s.zero.date) {
+    // el periodo terminó antes de empezar en cero: se lee también del archivo (lo que cruza el cero solo cuenta lo nuevo)
     const arch = await getOld(env);
     if (arch) { const have = new Set(txs.flatMap(allIds)); rows = txs.concat(arch.rows.filter((t) => !allIds(t).some((k) => have.has(k)))); }
     if (s.zero.cutoff && s.zero.cutoff.date) CUT = s.zero.cutoff.date;
