@@ -1836,13 +1836,18 @@ async function handle(req, env) {
         const seen = oldIds(old);
         const txs = (await getJ(env, "tx", [])).filter((t) => !seen.has(t.id));
         if (body.undo) {
-          if (!old) return { restored: 0 };
-          if (s.zero && s.zero.cutoff) s.cutoff = s.zero.cutoff; // vuelve el cierre que había
-          delete s.zero;
-          const rows = old.rows.map((t) => { const x = Object.assign({}, t); delete x.gone; return x; });
-          await putJ(env, "archive", null);
-          await putJ(env, "tx", txs.concat(rows).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)));
-          await putJ(env, "settings", s);
+          // orden seguro: primero se devuelven los movimientos, después se borra el archivo y al final el aviso de cero
+          let rows = [];
+          if (old) {
+            rows = old.rows.map((t) => { const x = Object.assign({}, t); delete x.gone; return x; });
+            await putJ(env, "tx", txs.concat(rows).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)));
+            await putJ(env, "archive", null);
+          }
+          if (s.zero) {
+            if (s.zero.cutoff) s.cutoff = s.zero.cutoff; // vuelve el cierre que había
+            delete s.zero;
+            await putJ(env, "settings", s);
+          }
           return { restored: rows.length };
         }
         const store = await getJ(env, "plaid", { items: [] });
