@@ -24,9 +24,10 @@ Este repo es público: aquí no van claves, teléfonos ni datos de clientes.
 
 1. Poner los ID de las bases en `wrangler.toml` (`npx wrangler d1 list`).
 2. Una sola vez por base: `npx wrangler d1 execute clientes-abba --remote --file=avisos.sql` (igual para gaby y ruiz).
-3. Secretos con `npx wrangler secret put`: `TELEGRAM_TOKEN`; `CHAT_<BASE>` (chat del vendedor, varios con coma);
-   para `sms`, `TWILIO_<BASE>` = `{"cuenta":"AC…","token":"…","servicio":"MG…"}`.
-4. `npx wrangler deploy`.
+3. Secretos con `npx wrangler secret put`: `TELEGRAM_TOKEN` (un bot nuevo de BotFather, solo para esto);
+   `CODIGO_<BASE>` (letras y números, 12 o más); para `sms`, `TWILIO_<BASE>` = `{"cuenta":"AC…","token":"…","servicio":"MG…"}`.
+4. Poner la dirección del worker en `DIRECCION` y `npx wrangler deploy`. A los 10 minutos el bot ya contesta.
+   Cada vendedor abre una vez `https://t.me/<bot>?start=<CODIGO_ de su floristería>`. Para salir: `/salir`.
 5. Para `sms`: en el servicio de mensajes de Twilio, mensajes entrantes (POST) a
    `https://<dirección del worker>/sms/abba` (o `gaby`, `ruiz`).
 
@@ -36,7 +37,7 @@ Antes de cambiar de `prueba` a otro modo, borrar los cumpleaños de prueba de la
 
 1. Crear su base D1 con las tablas `clientes`, `fechas` y `avisos`, y su formulario de registro.
 2. Agregar una línea en `negocios.js` y su bloque `[[d1_databases]]` y `MODO_…` en `wrangler.toml`.
-3. Secretos `CHAT_…` y, para `sms`, `TWILIO_…` con su propia cuenta de Twilio.
+3. Secretos `CODIGO_…` y, para `sms`, `TWILIO_…` con su propia cuenta de Twilio.
 
 ## Pruebas
 

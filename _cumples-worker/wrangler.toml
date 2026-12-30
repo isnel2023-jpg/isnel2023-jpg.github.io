@@ -22,6 +22,8 @@ database_id = "ID-RUIZ"
 
 # prueba = no manda nada · vendedor = le llega al vendedor por Telegram · sms = le llega solo al cliente
 [vars]
+# Dirección pública de este worker, para que Telegram le entregue los mensajes del bot
+DIRECCION = "https://avisos-cumples.SUBDOMINIO.workers.dev"
 MODO_ABBA = "prueba"
 MODO_GABY = "prueba"
 MODO_RUIZ = "prueba"

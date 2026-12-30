@@ -5,3 +5,5 @@ CREATE TABLE IF NOT EXISTS avisos (
   creado TEXT NOT NULL, sid TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '', respuesta TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (telefono, dia, quien)
 ) WITHOUT ROWID;
+-- Vendedores conectados al bot de Telegram de esa floristería.
+CREATE TABLE IF NOT EXISTS vendedores (chat TEXT PRIMARY KEY, nombre TEXT NOT NULL, creado TEXT NOT NULL) WITHOUT ROWID;

@@ -27,7 +27,7 @@ globalThis.fetch = async (u, o) => {
   return new Response(JSON.stringify(r[1]), { status: r[0] });
 };
 const TW = JSON.stringify({ cuenta: 'AC1', token: 'tok', servicio: 'MG1' });
-const armar = (modo, extra = {}) => { const db = base(); salio = []; twilio = () => [201, { sid: 'SM1' }]; return { db, env: { ABBA: D1(db), GABY: D1(base()), RUIZ: D1(base()), MODO_ABBA: modo, TWILIO_ABBA: TW, TELEGRAM_TOKEN: 'x', CHAT_ABBA: '1', ...extra } }; };
+const armar = (modo, extra = {}) => { const db = base(); db.exec("INSERT INTO vendedores VALUES ('1','Vale','')"); salio = []; twilio = () => [201, { sid: 'SM1' }]; return { db, env: { ABBA: D1(db), GABY: D1(base()), RUIZ: D1(base()), MODO_ABBA: modo, TWILIO_ABBA: TW, TELEGRAM_TOKEN: 'x', CODIGO_ABBA: 'codigo-de-abba-123', DIRECCION: 'https://x.dev', ...extra } }; };
 const T = s => Date.parse(s), MED = '2027-01-09T17:00:00Z';   // 12 p. m. en Miami
 let n = 0; const ok = async (t, f) => { await f(); n++; console.log('✓', t); };
 
@@ -60,6 +60,18 @@ await ok('modo vendedor manda por Telegram, no al cliente', async () => {
   const { db, env } = armar('vendedor'); pon(db, '+13050000001', 'Ana', 1, 'es', '', ['01-14', 'mama']);
   await vuelta(env, T(MED)); await vuelta(env, T(MED) + 6e5);
   assert.equal(salio.length, 1); assert.ok(!salio[0].esT); assert.match(salio[0].reply_markup.inline_keyboard[0][0].url, /^https:\/\/wa\.me\/13050000001\?text=/);
+});
+await ok('vendedores: se conectan con su código, salen con /salir, y sin vendedor no se gasta el aviso', async () => {
+  const { db, env } = armar('vendedor'); db.exec('DELETE FROM vendedores'); pon(db, '+13050000001', 'Ana', 1, 'es', '', ['01-14', 'mama']);
+  await vuelta(env, T(MED)); assert.equal(salio.length, 0); assert.equal(db.prepare('SELECT count(*) n FROM avisos').get().n, 0);
+  await w.scheduled({ scheduledTime: T('2027-01-09T05:00:00Z') }, env); const sec = salio.at(-1).secret_token; assert.equal(salio.at(-1).url, 'https://x.dev/telegram');
+  const dice = (text, s = sec) => w.fetch(new Request('https://x.dev/telegram', { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': s }, body: JSON.stringify({ message: { text, chat: { id: 77, type: 'private' }, from: { first_name: 'Vale' } } }) }), env);
+  const cuantos = () => db.prepare('SELECT count(*) n FROM vendedores').get().n;
+  assert.equal((await dice('/start codigo-de-abba-123', 'malo')).status, 403);
+  await dice('/start codigo-equivocado'); await dice('/start undefined'); assert.equal(cuantos(), 0);
+  assert.match((await (await dice('/start codigo-de-abba-123')).json()).text, /ABBA Roses/); assert.equal(cuantos(), 1);
+  await vuelta(env, T(MED)); assert.equal(salio.at(-1).chat_id, '77');
+  await dice('/salir'); assert.equal(cuantos(), 0);
 });
 await ok('fallas: corte no repite, 429 reintenta, 21610 da de baja', async () => {
   let { db, env } = armar('sms'); pon(db, '+13050000001', 'Ana', 1, 'es', '', ['01-14', 'mama']);

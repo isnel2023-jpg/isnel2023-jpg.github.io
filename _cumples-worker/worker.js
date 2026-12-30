@@ -29,8 +29,8 @@ function reloj(zona, ahora) {
 }
 
 async function telegram(env, n, text, boton) {
-  const chats = String(env['CHAT_' + n.base] || '').split(',').map(x => x.trim()).filter(Boolean);
-  if (!env.TELEGRAM_TOKEN || !chats.length) return false;
+  if (!env.TELEGRAM_TOKEN || !env[n.base]) return false;
+  const chats = (await env[n.base].prepare('SELECT chat FROM vendedores').all()).results.map(x => x.chat);
   let ok = false;
   for (const chat_id of chats) {
     try {
@@ -73,7 +73,7 @@ async function negocio(n, env, ahora, cupo) {
   if (!db) throw new Error('falta la base');
   const t = modo === 'sms' ? twilio(env, n) : null;
   if (modo === 'sms' && !t) throw new Error('falta TWILIO_' + n.base);
-  if (modo === 'vendedor' && !(env.TELEGRAM_TOKEN && env['CHAT_' + n.base])) throw new Error('falta TELEGRAM_TOKEN o CHAT_' + n.base);
+  if (modo === 'vendedor' && !(env.TELEGRAM_TOKEN && await db.prepare('SELECT 1 FROM vendedores').first())) { console.log(`${n.id}: ningún vendedor conectado`); return 0; }
   const d = tocan(hoy);
   const { results } = await db.prepare(`WITH d(fecha, dia) AS (VALUES ${d.map(() => '(?, ?)').join(', ')})
 SELECT f.telefono, f.fecha, f.quien, d.dia, c.nombre, c.idioma FROM d JOIN fechas f ON f.fecha = d.fecha JOIN clientes c ON c.telefono = f.telefono
@@ -99,6 +99,37 @@ ORDER BY d.dia, f.telefono, f.quien LIMIT ${cupo}`).bind(...d.flat()).all();
     await db.batch(guardar);
   }
   return hechos;
+}
+
+// Bot de los vendedores. Cada uno se conecta una vez con su enlace: t.me/<bot>?start=<código de su floristería>.
+async function secretoBot(env) {
+  const e = new TextEncoder(), k = await crypto.subtle.importKey('raw', e.encode(env.TELEGRAM_TOKEN), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return [...new Uint8Array(await crypto.subtle.sign('HMAC', k, e.encode('webhook')))].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+async function conectarBot(env) {
+  if (!env.TELEGRAM_TOKEN || !env.DIRECCION) return;
+  const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/setWebhook`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(10000),
+    body: JSON.stringify({ url: env.DIRECCION + '/telegram', secret_token: await secretoBot(env), allowed_updates: ['message'] })
+  });
+  if (!r.ok) console.error('Telegram no aceptó la clave del bot: ' + r.status);
+}
+async function mensajeBot(request, env) {
+  if (!env.TELEGRAM_TOKEN || request.headers.get('x-telegram-bot-api-secret-token') !== await secretoBot(env)) return new Response('', { status: 403 });
+  let m; try { m = (await request.json()).message; } catch (_) {}
+  if (!m || !m.chat || m.chat.type !== 'private') return new Response('ok');
+  const cod = (/^\/start\s+([\w-]{12,64})$/.exec(m.text || '') || [])[1], chat = String(m.chat.id);
+  const n = cod && NEGOCIOS.find(x => env['CODIGO_' + x.base] === cod);
+  const decir = text => Response.json({ method: 'sendMessage', chat_id: chat, text });
+  if (n) {
+    await env[n.base].prepare('INSERT OR IGNORE INTO vendedores (chat, nombre, creado) VALUES (?, ?, ?)').bind(chat, String(m.from?.first_name || '').slice(0, 60), new Date().toISOString()).run();
+    return decir(`Listo, estás conectado a ${n.nombre}. Aquí te aviso a qué cliente escribirle cuando se acerque un cumpleaños.`);
+  }
+  if (/^\/salir\b/.test(m.text || '')) {
+    for (const x of NEGOCIOS) if (env[x.base]) await env[x.base].prepare('DELETE FROM vendedores WHERE chat = ?').bind(chat).run();
+    return decir('Listo, ya no te mando más avisos.');
+  }
+  return decir('Este bot solo avisa cumpleaños de clientes. Para conectarte, abre el enlace de tu floristería. Para dejar de recibir avisos, escribe /salir');
 }
 
 export async function vuelta(env, ahora = Date.now()) {
@@ -141,8 +172,9 @@ WHERE a.telefono = ? AND a.estado = 'enviado' AND a.dia >= ? ORDER BY a.creado D
 }
 
 export default {
-  async scheduled(evento, env) { await vuelta(env, evento.scheduledTime); },
+  async scheduled(evento, env) { try { await conectarBot(env); } catch (_) {} await vuelta(env, evento.scheduledTime); },
   async fetch(request, env) {
+    if (request.method === 'POST' && new URL(request.url).pathname === '/telegram') return mensajeBot(request, env);
     const m = /^\/sms\/([a-z0-9-]+)$/.exec(new URL(request.url).pathname), n = m && NEGOCIOS.find(x => x.id === m[1]);
     if (n && request.method === 'POST') return respuesta(request, env, n);
     return new Response('Avisos de cumpleaños', { status: m ? 404 : 200 });
