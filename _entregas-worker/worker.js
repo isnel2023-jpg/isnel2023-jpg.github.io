@@ -137,7 +137,7 @@ export class Entregas extends DurableObject {
       const yo = await this.identidad(req);
       const cuerpo = async () => { try { return (await req.json()) || {}; } catch (e) { throw new Fallo(400, "invalid", "Datos no válidos."); } };
       if (req.method === "GET" && u.pathname.startsWith("/foto/")) { if (yo.rol === "vendedor") throw new Fallo(403, "forbidden", "No tienes permiso."); return this.verFoto(u.pathname.slice(6)); }
-      const rep = { "GET /ruta": () => this.verRuta(), "POST /millas/leer": () => this.leerMillas(req), "POST /turno/inicio": async () => this.turnoInicio(await cuerpo()), "POST /turno/fin": async () => this.turnoFin(await cuerpo()),
+      const rep = { "GET /ruta": async () => { try { await this.traerSolas(); } catch (e) { console.error(e && e.stack); } return this.verRuta(); }, "POST /millas/leer": () => this.leerMillas(req), "POST /turno/inicio": async () => this.turnoInicio(await cuerpo()), "POST /turno/fin": async () => this.turnoFin(await cuerpo()),
         "POST /viaje/empezar": async () => this.empezarViaje(await cuerpo()), "POST /parada/iniciar": async () => this.iniciar(await cuerpo()), "POST /parada/entregada": async () => this.entregada(await cuerpo()), "POST /parada/fallo": async () => this.noEntregada(await cuerpo()),
         "POST /foto": () => this.subirFoto(req, u.searchParams), "POST /foto/compartida": async () => this.compartida(await cuerpo()), "GET /avisos/llave": async () => ({ llave: (await this.llavesAviso()).publica }), "POST /avisos/alta": async () => this.altaAviso(await cuerpo()), "POST /avisos/baja": async () => this.bajaAviso(await cuerpo()), "POST /gasolina": async () => this.pedirGasolina(await cuerpo()),
         "POST /parada/pago": async () => this.preguntarPago(await cuerpo()), "POST /parada/pagoresp": async () => { const b = await cuerpo(); return this.responderPago(b.id, b.resp, "", this.cuando(b)); }, "POST /viaje/llegue": async () => this.llegue(await cuerpo()), "POST /cash": async () => this.cashDado(await cuerpo()) };
@@ -173,6 +173,28 @@ export class Entregas extends DurableObject {
   }
 
   // ---------------------------------------------------------------- órdenes de los portales
+  entrarOrdenes(docs, borradas) { // ids de las entregas nuevas
+    const nuevas = [];
+    for (const d of docs || []) if (d.col === "sales" && this.recibir(String(d.id), d.data || {})) nuevas.push(String(d.id));
+    for (const d of borradas || []) if (d.reason !== "archivo") { const o = this.orden(d.id); if (o && o.estado === "pendiente") { o.src.cancelada = true; this.guardar(o); } }
+    return nuevas;
+  }
+  // Las órdenes también entran sin que nadie tenga un portal abierto (las del chat de órdenes, por ejemplo): se leen de la
+  // base de los portales. Solo lectura: aquí nunca se escribe en ella. Corre cada 5 minutos y cuando el repartidor mira su ruta.
+  async traerSolas() {
+    if (!this.env.DB || Date.now() - (this.trajo || 0) < 40000) return; this.trajo = Date.now();
+    const nuevas = [];
+    for (const w of EMPRESAS) {
+      const cur = "solas:" + w, desde = Math.max(0, (this.leer(cur) || Date.now() - 2 * 864e5) - 60000), ahora = Date.now();
+      const [v, x] = await this.env.DB.batch([
+        this.env.DB.prepare("SELECT id, data FROM docs WHERE worker_id=? AND col='sales' AND updated>? ORDER BY updated").bind(w, desde),
+        this.env.DB.prepare("SELECT id, reason FROM deleted WHERE worker_id=? AND t>? AND col='sales'").bind(w, desde)]);
+      const docs = []; for (const f of v.results) try { docs.push({ col: "sales", id: f.id, data: JSON.parse(f.data) }); } catch (e) { console.error("orden ilegible", f.id); }
+      nuevas.push(...this.entrarOrdenes(docs, x.results)); this.poner(cur, ahora);
+    }
+    await this.ubicar();
+    if (nuevas.length) this.alFondo(() => this.avisarNuevas(nuevas));
+  }
   async sync(yo, b) {
     const nuevas = [];
     const ws = yo.rol === "admin" ? EMPRESAS.filter((w) => !b.w || b.w === w) : [null];
@@ -181,8 +203,7 @@ export class Entregas extends DurableObject {
       const r = await this.env.PORTAL.fetch(`${PORTAL}/docs?cols=sales&since=${desde}${w ? "&w=" + w : ""}`, { headers: { authorization: "Bearer " + yo.token } });
       if (!r.ok) throw new Fallo(502, "portal", "El portal no respondió al leer las órdenes.");
       const j = await r.json();
-      for (const d of j.docs || []) if (d.col === "sales" && this.recibir(String(d.id), d.data || {})) nuevas.push(String(d.id));
-      for (const d of j.deleted || []) if (d.reason !== "archivo") { const o = this.orden(d.id); if (o && o.estado === "pendiente") { o.src.cancelada = true; this.guardar(o); } }
+      nuevas.push(...this.entrarOrdenes(j.docs, j.deleted));
       if (j.now) this.poner(cur, j.now);
     }
     await this.ubicar();
@@ -577,7 +598,7 @@ Es la #${lt(o.src.no)} de ${NOMBRE[o.src.marca]}, debe $${o.src.saldo}. Respónd
   }
   async revisar() {
     await this.inicial();
-    for (const f of [() => this.revisarAvisos(), () => this.revisarTiempos(), () => this.revisarTg(minuto())]) try { await f(); } catch (e) { console.error(e && e.stack); }
+    for (const f of [() => this.traerSolas(), () => this.revisarAvisos(), () => this.revisarTiempos(), () => this.revisarTg(minuto())]) try { await f(); } catch (e) { console.error(e && e.stack); }
   }
   async revisarAvisos() {
     const a = this.ajustes(), m = minuto(), d = hoy(); if (!this.leer("avisos", []).length || m < a.inicio - 30 || m > a.fin + 60) return;

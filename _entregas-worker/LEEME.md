@@ -33,6 +33,8 @@ npx wrangler secret put INICIAL
 
 - **Órdenes:** cuando alguien tiene abierto un portal, el servidor lee las órdenes con la sesión de esa persona
   (`POST /sync`). Entran las de Gaby Flowers y ABBA Roses que llevan delivery; no entran los eventos ni las de Houston.
+  Además, cada 5 minutos y cuando el repartidor mira su ruta, se leen solas de la base de los portales (`traerSolas`,
+  binding `DB`, solo SELECT). Así entran también las del chat de órdenes, sin nadie conectado.
 - **Entregada:** el repartidor la marca y el portal que esté abierto la guarda como entregada en la orden.
 - **Cobro a Gaby Flowers:** se cobran las millas (solo ida) que el vendedor escribe al crear la orden, por la
   tarifa. Se congela al entregar. Si la orden no trae millas, se usan las del mapa.

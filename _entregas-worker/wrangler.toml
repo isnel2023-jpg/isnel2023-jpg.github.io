@@ -5,10 +5,17 @@ workers_dev = true
 account_id = "64264e15914babe6b0c7036892312dc7"
 
 # El servidor de los portales (Gaby Flowers, ABBA Roses): de ahí se leen las órdenes,
-# siempre con la sesión de quien tiene el portal abierto. Aquí no se guarda ninguna contraseña del portal.
+# con la sesión de quien tiene el portal abierto. Aquí no se guarda ninguna contraseña del portal.
 [[services]]
 binding = "PORTAL"
 service = "lion-portal"
+
+# La base de los portales, para que las órdenes entren solas aunque nadie tenga un portal abierto.
+# Cloudflare no deja limitar este acceso: el código solo hace SELECT de las ventas y de las borradas. No escribir nunca aquí.
+[[d1_databases]]
+binding = "DB"
+database_name = "lion-portal"
+database_id = "55a9ff73-8538-415d-8749-0d0860cc75c9"
 
 [[durable_objects.bindings]]
 name = "BASE"

@@ -29,6 +29,10 @@ export function leerHora(txt) {
 const MARCAS = { "gaby flowers": "gaby", "abba roses": "abba" };
 const limpio = (s, n = 200) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 
+// “Por confirmar” no es un dato: si pasa como teléfono, el repartidor se queda sin a quién llamar
+const dato = (s, n) => { const x = limpio(s, n); return /^(por confirmar|pendiente|sin confirmar|n\/?a|-+)$/i.test(x) ? "" : x; };
+export const telDe = (s) => { const x = dato(s, 40); return x.replace(/\D/g, "").length >= 7 ? x : ""; };
+
 export function leerEntrega(s) {
   const marca = MARCAS[limpio(s && s.brand).toLowerCase()];
   if (!marca) return null;
@@ -37,7 +41,7 @@ export function leerEntrega(s) {
   const notas = [...(s.addons || []).filter((e) => e && e.kind === "delivery" && /Domicilio:/i.test(e.concept || "")).map((e) => e.concept).reverse(), s.notes || ""].join("\n"), texto = notas + "\n" + String(s.orderText || "");
   if (a.ciudad === "houston" || /· houston\s*$/i.test(String(s.product || ""))) return null; // el carro está en Miami
   const base = {
-    marca, no: limpio(s.orderNo, 30), cliente: limpio(s.client, 120), tel: limpio(s.phone, 40), producto: limpio(s.product, 200),
+    marca, no: limpio(s.orderNo, 30), cliente: limpio(s.client, 120), tel: telDe(s.phone) || (notas.match(/\(?\b\d{3}\)?[ .-]?\d{3}[ .-]?\d{4}\b/) || [""])[0], producto: limpio(s.product, 200),
     extras: (s.extras || []).map((e) => limpio(e && e.name, 60)).concat((s.addons || []).filter((e) => e && e.kind === "extra").map((e) => limpio(e.concept, 60))).filter(Boolean).slice(0, 12),
     dia: /^\d{4}-\d{2}-\d{2}$/.test(s.deliveryDay || "") ? s.deliveryDay : "",
     saldo: Math.max(0, Math.round(((+s.total || 0) - (+s.paid || 0)) * 100) / 100),
@@ -46,7 +50,7 @@ export function leerEntrega(s) {
   };
   if (a.entrega && a.entrega.tipo) {
     if (a.entrega.tipo !== "delivery") return null;
-    return { ...base, direccion: limpio(a.entrega.direccion), recibe: limpio(a.entrega.recibe, 80), recibeTel: limpio(a.entrega.recibeTel, 40), hora: limpio(a.entrega.hora || a.entrega.horaTxt, 40) };
+    return { ...base, direccion: limpio(a.entrega.direccion), recibe: dato(a.entrega.recibe, 80), recibeTel: telDe(a.entrega.recibeTel), hora: limpio(a.entrega.hora || a.entrega.horaTxt, 40) };
   }
   const dom = notas.match(/Domicilio:\s*([^·\n]+)((?:·[^·\n]+)*)/i);
   const hora = (texto.match(/(?:^|·|\n)\s*Hora(?: de entrega)?:\s*([^·\n]+)/i) || [])[1] || "";
