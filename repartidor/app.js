@@ -124,7 +124,7 @@
     const plan = R.plan, act = R.activa;
     if (R.previo && !R.previo.fin) return pantMillas("fin", R.previo.dia);
     if (!R.turno) return pantMillas("inicio") + (plan.viajes.length ? `<section><h2>Lo que tienes hoy</h2>${plan.viajes.map(ruta).join("")}</section>` : '<p class="nada">Todavía no hay entregas para hoy. Si entra una, aparece aquí.</p>') + sinUbicar(plan);
-    if (R.turno.fin) return `<section class="card"><h1>Turno terminado</h1><p>Empezaste con <b>${num(R.turno.ini.mi)}</b> millas y terminaste con <b>${num(R.turno.fin.mi)}</b>.</p><p class="hora">${num(R.turno.fin.mi - R.turno.ini.mi)}<small> millas hoy</small></p><p class="mut">Gracias. Descansa.</p></section>` + mandar();
+    if (R.turno.fin) return `<section class="card"><h1>Turno terminado</h1><p>Empezaste con <b>${num(R.turno.ini.mi)}</b> millas${R.turno.fin.mi ? ` y terminaste con <b>${num(R.turno.fin.mi)}</b>.</p><p class="hora">${num(R.turno.fin.mi - R.turno.ini.mi)}<small> millas hoy</small></p>` : ` y terminaste a las <b>${horaT(R.turno.fin.t)}</b>.</p>`}<p class="mut">Gracias. Descansa.</p></section>` + mandar();
     if (tablero && tablero.cual === "fin") return pantMillas("fin");
     if (act) {
       const ps = act.paradas.map((o) => conCola(o)), pend = ps.filter((o) => !o.anulada && ["pendiente", "en_camino"].includes(o.estado));
