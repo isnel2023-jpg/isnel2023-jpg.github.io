@@ -29,6 +29,10 @@ export function leerHora(txt) {
 const MARCAS = { "gaby flowers": "gaby", "abba roses": "abba" };
 const limpio = (s, n = 200) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 
+// “Por confirmar” no es un dato: si pasa como teléfono, el repartidor se queda sin a quién llamar
+const dato = (s, n) => { const x = limpio(s, n); return /^(por confirmar|pendiente|sin confirmar|n\/?a|-+)$/i.test(x) ? "" : x; };
+export const telDe = (s) => { const x = dato(s, 40); return x.replace(/\D/g, "").length >= 7 ? x : ""; };
+
 export function leerEntrega(s) {
   const marca = MARCAS[limpio(s && s.brand).toLowerCase()];
   if (!marca) return null;
@@ -37,7 +41,7 @@ export function leerEntrega(s) {
   const notas = [...(s.addons || []).filter((e) => e && e.kind === "delivery" && /Domicilio:/i.test(e.concept || "")).map((e) => e.concept).reverse(), s.notes || ""].join("\n"), texto = notas + "\n" + String(s.orderText || "");
   if (a.ciudad === "houston" || /· houston\s*$/i.test(String(s.product || ""))) return null; // el carro está en Miami
   const base = {
-    marca, no: limpio(s.orderNo, 30), cliente: limpio(s.client, 120), tel: limpio(s.phone, 40), producto: limpio(s.product, 200),
+    marca, no: limpio(s.orderNo, 30), cliente: limpio(s.client, 120), tel: telDe(s.phone) || (notas.match(/\(?\b\d{3}\)?[ .-]?\d{3}[ .-]?\d{4}\b/) || [""])[0], producto: limpio(s.product, 200),
     extras: (s.extras || []).map((e) => limpio(e && e.name, 60)).concat((s.addons || []).filter((e) => e && e.kind === "extra").map((e) => limpio(e.concept, 60))).filter(Boolean).slice(0, 12),
     dia: /^\d{4}-\d{2}-\d{2}$/.test(s.deliveryDay || "") ? s.deliveryDay : "",
     saldo: Math.max(0, Math.round(((+s.total || 0) - (+s.paid || 0)) * 100) / 100),
@@ -46,7 +50,7 @@ export function leerEntrega(s) {
   };
   if (a.entrega && a.entrega.tipo) {
     if (a.entrega.tipo !== "delivery") return null;
-    return { ...base, direccion: limpio(a.entrega.direccion), recibe: limpio(a.entrega.recibe, 80), recibeTel: limpio(a.entrega.recibeTel, 40), hora: limpio(a.entrega.hora || a.entrega.horaTxt, 40) };
+    return { ...base, direccion: limpio(a.entrega.direccion), recibe: dato(a.entrega.recibe, 80), recibeTel: telDe(a.entrega.recibeTel), hora: limpio(a.entrega.hora || a.entrega.horaTxt, 40) };
   }
   const dom = notas.match(/Domicilio:\s*([^·\n]+)((?:·[^·\n]+)*)/i);
   const hora = (texto.match(/(?:^|·|\n)\s*Hora(?: de entrega)?:\s*([^·\n]+)/i) || [])[1] || "";
@@ -71,9 +75,9 @@ function estorbo(x, y, D, cfg) {
   if (!x.sinHora && !y.sinHora && Math.max(x.desde, y.desde) - Math.min(x.cierra, y.cierra) > cfg.juntar) return 1e4;
   const a = D(0, x.p).mi, b = D(0, y.p).mi, c = D(x.p, y.p).mi;
   if (c <= cfg.cerca || (a * a + b * b - c * c) / (2 * a * b || 1) >= 0.77) return 0; // cerca, o a menos de unos 40° una de la otra vistas desde el taller
-  return 30; // otra zona: solo si por separado alguna llegaría tarde
+  return c > 3 * cfg.cerca ? 150 : 30; // otra zona: solo si por separado alguna llegaría tarde; de una punta a otra de la ciudad, solo si serían más de unos 15 minutos
 }
-// cfg: {juntar (minutos entre horas pedidas), cerca (millas), servicio, colchon, maxParadas, inicio (primer minuto en que el carro puede salir), pGaby}
+// cfg: {juntar (minutos entre horas pedidas), cerca (millas), servicio, colchon, maxParadas, inicio (primer minuto en que el carro puede salir), fin (cuándo termina el turno), pGaby}
 export function simular(viajes, D, cfg) {
   let libre = cfg.inicio, costo = 0;
   const orden = viajes.filter((v) => v.length).map((v) => {
@@ -83,7 +87,8 @@ export function simular(viajes, D, cfg) {
     const mi0 = tramos.reduce((a, b) => a + b, 0);
     let off = t;
     for (const x of v) { off += D(prev, x.p).min; if (!x.sinHora) tope = Math.min(tope, x.cierra - off); off += cfg.servicio; prev = x.p; }
-    return { v, ini, mi0, t0: t, tope: tope === Infinity ? null : tope - cfg.colchon };
+    // y sale a tiempo de estar de vuelta en el taller cuando termina el turno (nunca antes de que se pueda entregar: ver «antes»)
+    return { v, ini, mi0, t0: t, tope: tope === Infinity ? null : Math.min(tope - cfg.colchon, (cfg.fin ?? Infinity) - off - D(prev, 0).min) };
   });
   // los viajes sin hora fija van en el primer hueco del día
   orden.sort((a, b) => (a.tope === null ? cfg.inicio : a.tope) - (b.tope === null ? cfg.inicio : b.tope));
@@ -101,7 +106,7 @@ export function simular(viajes, D, cfg) {
       paradas.push({ id: x.id, llega: Math.round(t), millas: d.mi, tarde: Math.round(tarde) });
       t += cfg.servicio; prev = x.p;
     }
-    const r = D(prev, 0); t += r.min; mi += r.mi; libre = t; costo += mi;
+    const r = D(prev, 0); t += r.min; mi += r.mi; libre = t; costo += mi + Math.max(0, t - (cfg.fin ?? Infinity)) * 0.5;
     if (o.v.length > cfg.maxParadas) costo += 1e4;
     for (let i = 0; i < o.v.length; i++) for (let k = i + 1; k < o.v.length; k++) costo += estorbo(o.v[i], o.v[k], D, cfg);
     out.push({ sale: Math.floor(sale), regresa: Math.round(t), millas: Math.round(mi * 10) / 10, recogeGaby: o.ini.length > 0, paradas });
