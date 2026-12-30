@@ -160,15 +160,21 @@
       const h = document.getElementById("enH"); if (!h || h.disabled) return; // la hoja “Cambiar entrega” solo existe en las órdenes de ABBA
       h.disabled = true; h.insertAdjacentHTML("afterend", '<p class="muted" style="margin:0;font-size:.88rem">La hora de los deliveries de ABBA solo la cambia ABBA.</p>');
     }).observe(document.body, { childList: true, subtree: true });
-    const caja = document.createElement("div"); caja.className = "wrap"; caja.id = "entregasBox"; caja.hidden = true; view.before(caja);
-    let ids = [], A = null, abierto = innerWidth > 700, avisados = "", consulta = "", t = null, ocupado = false;
+    const caja = document.createElement("div"); caja.className = "wrap"; caja.id = "entregasBox"; caja.hidden = true; view.after(caja);
+    // El calendario solo sale en “Crear orden”, debajo de la hoja: fijo arriba de todo tapaba las demás pestañas (Isnel, 29 dic 2026)
+    const tabs = document.getElementById("tabs"), colocar = () => {
+      const donde = tabs && tabs.querySelector('[data-tab="crear"]') ? "crear" : "ordenes", act = tabs && tabs.querySelector('[aria-selected="true"]');
+      caja.hidden = !A || !act || act.dataset.tab !== donde;
+    };
+    if (tabs) new MutationObserver(colocar).observe(tabs, { childList: true });
+    let ids = [], A = null, abierto = true, avisados = "", consulta = "", t = null, ocupado = false;
     const pintar = () => {
       if (!A || escribiendo(caja)) return;
       // un aviso nuevo abre la agenda una sola vez; después queda como la deje la persona
       const mios = A.avisos.filter((v) => v.mover.some((m) => A.marcas.includes(m.marca))).map((v) => v.a.id + v.b.id).join(); if (mios && mios !== avisados) abierto = true; avisados = mios;
       const n = (d) => A.ordenes.filter((o) => o.dia === d).length;
-      caja.hidden = false;
-      caja.innerHTML = `<section class="panel" style="margin-bottom:16px"><details ${abierto ? "open" : ""}><summary style="cursor:pointer"><b>🚚 Calendario de deliveries</b> <span class="muted">· hoy ${n(A.hoy)} · mañana ${n(sumar(A.hoy, 1))}</span>${A.avisos.length ? ` <span class="pill warn">${A.avisos.length} para juntar</span>` : ""}</summary><div style="display:grid;gap:14px;margin-top:14px">${agendaHtml(A, consulta)}</div></details></section>`;
+      colocar();
+      caja.innerHTML = `<section class="panel" style="margin:16px 0"><details ${abierto ? "open" : ""}><summary style="cursor:pointer"><b>🚚 Calendario de deliveries</b> <span class="muted">· hoy ${n(A.hoy)} · mañana ${n(sumar(A.hoy, 1))}</span>${A.avisos.length ? ` <span class="pill warn">${A.avisos.length} para juntar</span>` : ""}</summary><div style="display:grid;gap:14px;margin-top:14px">${agendaHtml(A, consulta)}</div></details></section>`;
       caja.querySelector("details").ontoggle = (e) => { abierto = e.target.open; };
     };
     const cargar = async () => { A = await api("/agenda"); A.marcas = cuales; pintar(); };
