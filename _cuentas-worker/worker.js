@@ -412,10 +412,12 @@ function takeOld(arch, n) {
   };
   let i = arch.rows.findIndex((o) => o.id === n.id || (n.pendingId && o.id === n.pendingId));
   if (i >= 0) return put(i);
+  // el banco quitó el pendiente y lo confirma sin decir cuál era. Un pendiente nuevo no confirma nada:
+  // es otra compra, aunque valga lo mismo (ej. publicidad que se cobra varias veces por semana)
+  const far = (o) => Math.abs(dayN(o.date) - dayN(n.date));
+  const same = n.pending ? [] : arch.rows.filter((o) => o.gone && Math.abs(o.amount - n.amount) < 0.005 && far(o) <= 6 && plainName(o) === plainName(n) && !otherPerson(o, n));
+  if (same.length) return put(arch.rows.indexOf(same.sort((a, b) => far(a) - far(b))[0]));
   if (n.date < arch.date) { arch.rows.push(n); arch.dirty = true; return true; }
-  // el banco quitó el pendiente y lo confirma sin decir cuál era
-  i = arch.rows.findIndex((o) => o.gone && Math.abs(o.amount - n.amount) < 0.005 && Math.abs(dayN(o.date) - dayN(n.date)) <= 6 && plainName(o) === plainName(n) && !otherPerson(o, n));
-  if (i >= 0) return put(i);
   // ya se había visto por correo
   i = arch.rows.findIndex((o) => o.source === "correo" && sameMove(o, n) && !otherPerson(o, n));
   return i >= 0 ? put(i) : false;
@@ -490,11 +492,15 @@ async function syncAllInner(env, opts = {}) {
         if (o) { o.gone = true; arch.dirty = true; }
         if (byId.has(id)) { removedNow.set(id, byId.get(id)); byId.delete(id); removedIds.add(id); removed++; }
       }
-      for (const t of r.added.concat(r.modified)) {
-        const n = fromPlaid(t);
+      const list = r.added.concat(r.modified).map(fromPlaid);
+      // primero lo de antes del cero, para que una compra nueva igual no ocupe su lugar en el archivo
+      if (arch) list.sort((a, b) => (a.date < arch.date ? 0 : 1) - (b.date < arch.date ? 0 : 1));
+      for (const n of list) {
         // lo anterior a bankFrom ya está en el libro (importado): no se duplica
         if (n.date < (s.bankFrom || B.bankFrom)) continue;
-        if (!byId.has(n.id) && !(n.pendingId && (byId.has(n.pendingId) || removedNow.has(n.pendingId))) && takeOld(arch, n)) continue;
+        // si confirma un pendiente nuevo que el banco acaba de quitar, tampoco es del archivo
+        const mine = !n.pending && !n.pendingId && [...removedNow.values()].some((x) => x.pending && Math.abs(x.amount - n.amount) < 0.005 && Math.abs(dayN(x.date) - dayN(n.date)) <= 5 && plainName(x) && plainName(x) === plainName(n));
+        if (!mine && !byId.has(n.id) && !(n.pendingId && (byId.has(n.pendingId) || removedNow.has(n.pendingId))) && takeOld(arch, n)) continue;
         // cuando un pendiente se confirma, Plaid le cambia el id: se hereda lo que ya tenía
         let old = byId.get(n.id) || (n.pendingId && (byId.get(n.pendingId) || removedNow.get(n.pendingId)));
         // a veces el banco confirma un pendiente sin decir cuál era: mismo monto, mismo nombre, pocos días
@@ -1839,7 +1845,7 @@ async function handle(req, env) {
           // orden seguro: primero se devuelven los movimientos, después se borra el archivo y al final el aviso de cero
           let rows = [];
           if (old) {
-            rows = old.rows.map((t) => { const x = Object.assign({}, t); delete x.gone; return x; });
+            rows = old.rows.filter((t) => !t.gone); // lo que el banco quitó y nunca confirmó no vuelve
             await putJ(env, "tx", txs.concat(rows).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)));
             await putJ(env, "archive", null);
           }
