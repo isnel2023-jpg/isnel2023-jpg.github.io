@@ -410,7 +410,7 @@ export class Entregas extends DurableObject {
     }
     return { foto, leido, ultima: ult };
   }
-  ultima(antes) { for (const t of this.turnos(10)) { if (antes && t.dia >= antes) continue; const m = (t.fin || t.ini || {}).mi; if (m) return m; } return 0; }
+  ultima(antes) { for (const t of this.turnos(10)) { if (antes && t.dia >= antes) continue; const m = t.fin?.mi || t.ini?.mi; if (m) return m; } return 0; }
   millas(b) {
     const mi = Math.round(Number(b.millas));
     if (!(mi > 0 && mi < 2e6)) throw new Fallo(400, "invalid", "Escribe las millas que marca el tablero.");
@@ -427,7 +427,7 @@ export class Entregas extends DurableObject {
   }
   turnoFin(b) {
     const d = esDia(b.dia) ? b.dia : hoy(), t = this.leer("turno:" + d);
-    if (!t) throw new Fallo(409, "no", "Ese turno no ha empezado."); if (t.fin) return { ok: true, recorridas: t.fin.mi - t.ini.mi };
+    if (!t) throw new Fallo(409, "no", "Ese turno no ha empezado."); if (t.fin) return { ok: true, recorridas: t.fin.mi ? t.fin.mi - t.ini.mi : null };
     if (this.activa() && d === hoy()) throw new Fallo(409, "activa", "Primero termina las entregas de esta ruta.");
     const fin = this.millas(b), n = fin.mi - t.ini.mi;
     if (n < 0) throw new Fallo(409, "menor", `Empezaste con ${t.ini.mi.toLocaleString("en-US")} millas. No puede marcar menos: revisa el número.`);
@@ -779,7 +779,13 @@ Es la #${lt(o.src.no)} de ${NOMBRE[o.src.marca]}, debe $${o.src.saldo}. Respónd
     const t = this.leer("turno:" + b.dia); if (!t) throw new Fallo(404, "not_found", "No hay turno ese día.");
     const ini = Math.round(Number(b.ini)), fin = b.fin === "" || b.fin == null ? null : Math.round(Number(b.fin));
     if (!(ini > 0) || (fin != null && !(fin >= ini))) throw new Fallo(400, "invalid", "Revisa las millas: las finales no pueden ser menos que las iniciales.");
-    t.ini.mi = ini; if (fin != null) t.fin = { ...(t.fin || { t: Date.now(), foto: null, leido: null }), mi: fin }; t.corregido = Date.now(); this.poner("turno:" + b.dia, t); return { ok: true };
+    // hora: a qué hora terminó. Sin millas finales también se puede cerrar: quedan sin anotar hasta que se corrijan
+    const m = b.hora ? leerHora(b.hora) : null, t0 = Date.parse(b.dia + "T00:00:00Z"), cuando = m && [4, 5].map((h) => t0 + (h * 60 + m[0]) * 6e4).find((x) => hoy(x) === b.dia && minuto(x) === m[0]);
+    if (b.hora && (!cuando || cuando < t.ini.t - 6e4 || cuando > Date.now())) throw new Fallo(400, "invalid", "Revisa la hora en que terminó. Escríbela así: 5:50 pm");
+    if (cuando && !t.fin && this.activa() && b.dia === hoy()) throw new Fallo(409, "activa", "El repartidor todavía tiene entregas en el carro.");
+    t.ini.mi = ini;
+    if (fin != null || cuando) { t.fin = { ...(t.fin || { t: Date.now(), mi: null, foto: null, leido: null }), ...(fin != null && { mi: fin }), ...(cuando && { t: cuando }) }; t.rutas ??= r1(this.leer("rutas:" + b.dia, 0)); }
+    t.corregido = Date.now(); this.poner("turno:" + b.dia, t); return { ok: true };
   }
 }
 Object.assign(Entregas.prototype, telegram);
