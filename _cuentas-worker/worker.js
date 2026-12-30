@@ -399,6 +399,10 @@ function fromPlaid(t) {
 const allIds = (t) => [t.id, t.pendingId, t.emailId, t.depAlert, t.zelleMail].filter(Boolean);
 const getOld = (env) => getJ(env, "archive", null);
 const oldIds = (arch) => new Set(arch ? arch.rows.flatMap(allIds) : []);
+// El banco confirma el pendiente x con el movimiento n sin decir cuál era: mismo monto, mismo nombre, pocos días.
+// En un Zelle el nombre es siempre "Zelle", así que ahí también tiene que coincidir la persona
+const confirms = (x, n) => x.pending && !n.pending && x.source === "plaid" && Math.abs(x.amount - n.amount) < 0.005 && Math.abs(dayN(x.date) - dayN(n.date)) <= 5
+  && !!plainName(x) && plainName(x) === plainName(n) && !diffPerson(x, n) && ((canLearn(x) && canLearn(n)) || shareName(nameWords(x), nameWords(n)));
 const plainName = (x) => String(x.merchant || x.name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 function takeOld(arch, n) {
   if (!arch) return false;
@@ -415,7 +419,7 @@ function takeOld(arch, n) {
   // el banco quitó el pendiente y lo confirma sin decir cuál era. Un pendiente nuevo no confirma nada:
   // es otra compra, aunque valga lo mismo (ej. publicidad que se cobra varias veces por semana)
   const far = (o) => Math.abs(dayN(o.date) - dayN(n.date));
-  const same = n.pending ? [] : arch.rows.filter((o) => o.gone && Math.abs(o.amount - n.amount) < 0.005 && far(o) <= 6 && plainName(o) === plainName(n) && !otherPerson(o, n));
+  const same = n.pending ? [] : arch.rows.filter((o) => o.gone && Math.abs(o.amount - n.amount) < 0.005 && far(o) <= 6 && plainName(o) === plainName(n) && !diffPerson(o, n));
   if (same.length) return put(arch.rows.indexOf(same.sort((a, b) => far(a) - far(b))[0]));
   if (n.date < arch.date) { arch.rows.push(n); arch.dirty = true; return true; }
   // ya se había visto por correo
@@ -499,17 +503,14 @@ async function syncAllInner(env, opts = {}) {
         // lo anterior a bankFrom ya está en el libro (importado): no se duplica
         if (n.date < (s.bankFrom || B.bankFrom)) continue;
         // si confirma un pendiente nuevo que el banco acaba de quitar, tampoco es del archivo
-        const mine = !n.pending && !n.pendingId && [...removedNow.values()].some((x) => x.pending && Math.abs(x.amount - n.amount) < 0.005 && Math.abs(dayN(x.date) - dayN(n.date)) <= 5 && plainName(x) && plainName(x) === plainName(n));
+        const mine = !n.pendingId && [...removedNow.values()].some((x) => confirms(x, n));
         if (!mine && !byId.has(n.id) && !(n.pendingId && (byId.has(n.pendingId) || removedNow.has(n.pendingId))) && takeOld(arch, n)) continue;
         // cuando un pendiente se confirma, Plaid le cambia el id: se hereda lo que ya tenía
         let old = byId.get(n.id) || (n.pendingId && (byId.get(n.pendingId) || removedNow.get(n.pendingId)));
         // a veces el banco confirma un pendiente sin decir cuál era: mismo monto, mismo nombre, pocos días
-        if (!old && !n.pending && canLearn(n)) {
-          const nm = (x) => String(x.merchant || x.name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-          const same = (x) => x.pending && x.source === "plaid" && canLearn(x) && Math.abs(x.amount - n.amount) < 0.005 && Math.abs(dayN(x.date) - dayN(n.date)) <= 5
-            && nm(x) && nm(x) === nm(n);
+        if (!old) {
           // solo contra pendientes que Plaid quitó en esta misma tanda: dos compras iguales siguen siendo dos
-          old = [...removedNow.values()].find(same) || null;
+          old = [...removedNow.values()].find((x) => confirms(x, n)) || null;
           if (old) removedNow.delete(old.id);
         }
         if (n.pendingId && byId.has(n.pendingId)) { byId.delete(n.pendingId); removedIds.add(n.pendingId); removed++; }
@@ -635,9 +636,10 @@ function nameWords(t) {
 }
 const shareName = (a, b) => a.some((x) => b.some((y) => x === y || (x.length >= 4 && y.startsWith(x)) || (y.length >= 4 && x.startsWith(y))));
 // Dos Zelle con nombres distintos no son el mismo pago aunque valgan igual (pasa seguido con ramos del mismo precio)
-function otherPerson(a, b) {
+const otherPerson = (a, b) => !!B.orders && diffPerson(a, b);
+function diffPerson(a, b) {
   const z = (t) => /zelle/i.test(`${t.name || ""} ${t.merchant || ""}`);
-  if (!B.orders || !z(a) || !z(b)) return false;
+  if (!z(a) || !z(b)) return false;
   const x = nameWords(a), y = nameWords(b);
   return !!(x.length && y.length && !shareName(x, y));
 }
