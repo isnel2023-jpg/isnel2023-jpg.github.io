@@ -508,6 +508,7 @@ async function syncAllInner(env, opts = {}) {
         // cuando un pendiente se confirma, Plaid le cambia el id: se hereda lo que ya tenía
         let old = byId.get(n.id) || (n.pendingId && (byId.get(n.pendingId) || removedNow.get(n.pendingId)));
         // a veces el banco confirma un pendiente sin decir cuál era: mismo monto, mismo nombre, pocos días
+        if (old && n.pendingId) removedNow.delete(n.pendingId); // ese pendiente ya quedó confirmado
         if (!old) {
           // solo contra pendientes que Plaid quitó en esta misma tanda: dos compras iguales siguen siendo dos
           old = [...removedNow.values()].find((x) => confirms(x, n)) || null;
