@@ -42,6 +42,8 @@ npx wrangler secret put INICIAL
   empresas y dice en qué horas la nueva se une sola a una ruta. Se pinta en los huecos `[data-ecal]` de las hojas.
 - **Qué sale junto:** solo entregas pedidas con hasta `juntar` minutos de diferencia (60) y cerca o para el mismo lado.
   Si no, el repartidor vuelve al taller a ayudar y sale otra vez a tiempo para la siguiente.
+  No se cruza la ciudad de una punta a otra (más de 3 × `cerca`) solo para ganar unos 15 minutos. Y la última salida se
+  adelanta, hasta donde deja `temprano`, para volver al taller antes de `fin`: una de las 5 llega como a las 4:30.
 - **Distancias:** sin clave de Google usa el buscador de direcciones del Censo y las rutas de OpenStreetMap (OSRM).
   Con la clave usa Google (Geocoding API y Routes API). Cada resultado se guarda para no pedirlo dos veces.
 - **Millas del carro:** Workers AI lee el tablero en la foto; el repartidor confirma el número y se guardan los dos.

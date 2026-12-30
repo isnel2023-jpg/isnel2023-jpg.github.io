@@ -75,9 +75,9 @@ function estorbo(x, y, D, cfg) {
   if (!x.sinHora && !y.sinHora && Math.max(x.desde, y.desde) - Math.min(x.cierra, y.cierra) > cfg.juntar) return 1e4;
   const a = D(0, x.p).mi, b = D(0, y.p).mi, c = D(x.p, y.p).mi;
   if (c <= cfg.cerca || (a * a + b * b - c * c) / (2 * a * b || 1) >= 0.77) return 0; // cerca, o a menos de unos 40° una de la otra vistas desde el taller
-  return 30; // otra zona: solo si por separado alguna llegaría tarde
+  return c > 3 * cfg.cerca ? 150 : 30; // otra zona: solo si por separado alguna llegaría tarde; de una punta a otra de la ciudad, solo si serían más de unos 15 minutos
 }
-// cfg: {juntar (minutos entre horas pedidas), cerca (millas), servicio, colchon, maxParadas, inicio (primer minuto en que el carro puede salir), pGaby}
+// cfg: {juntar (minutos entre horas pedidas), cerca (millas), servicio, colchon, maxParadas, inicio (primer minuto en que el carro puede salir), fin (cuándo termina el turno), pGaby}
 export function simular(viajes, D, cfg) {
   let libre = cfg.inicio, costo = 0;
   const orden = viajes.filter((v) => v.length).map((v) => {
@@ -87,7 +87,8 @@ export function simular(viajes, D, cfg) {
     const mi0 = tramos.reduce((a, b) => a + b, 0);
     let off = t;
     for (const x of v) { off += D(prev, x.p).min; if (!x.sinHora) tope = Math.min(tope, x.cierra - off); off += cfg.servicio; prev = x.p; }
-    return { v, ini, mi0, t0: t, tope: tope === Infinity ? null : tope - cfg.colchon };
+    // y sale a tiempo de estar de vuelta en el taller cuando termina el turno (nunca antes de que se pueda entregar: ver «antes»)
+    return { v, ini, mi0, t0: t, tope: tope === Infinity ? null : Math.min(tope - cfg.colchon, (cfg.fin ?? Infinity) - off - D(prev, 0).min) };
   });
   // los viajes sin hora fija van en el primer hueco del día
   orden.sort((a, b) => (a.tope === null ? cfg.inicio : a.tope) - (b.tope === null ? cfg.inicio : b.tope));
@@ -105,7 +106,7 @@ export function simular(viajes, D, cfg) {
       paradas.push({ id: x.id, llega: Math.round(t), millas: d.mi, tarde: Math.round(tarde) });
       t += cfg.servicio; prev = x.p;
     }
-    const r = D(prev, 0); t += r.min; mi += r.mi; libre = t; costo += mi;
+    const r = D(prev, 0); t += r.min; mi += r.mi; libre = t; costo += mi + Math.max(0, t - (cfg.fin ?? Infinity)) * 0.5;
     if (o.v.length > cfg.maxParadas) costo += 1e4;
     for (let i = 0; i < o.v.length; i++) for (let k = i + 1; k < o.v.length; k++) costo += estorbo(o.v[i], o.v[k], D, cfg);
     out.push({ sale: Math.floor(sale), regresa: Math.round(t), millas: Math.round(mi * 10) / 10, recogeGaby: o.ini.length > 0, paradas });

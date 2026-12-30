@@ -338,7 +338,7 @@ export class Entregas extends DurableObject {
     const pts = [base && !base.no ? base.p : null, gaby && !gaby.no ? gaby.p : null];
     paradas.forEach((x) => { x.p = pts.push(x.xy) - 1; });
     const memo = {};
-    return { pts, D: (i, k) => (memo[i + "_" + k] ||= this.tramo(pts[i], pts[k])), cfg: { servicio: a.servicio, colchon: a.colchon, maxParadas: a.maxParadas, juntar: a.juntar, cerca: a.cerca, inicio, pGaby: pts[1] ? 1 : 0 } };
+    return { pts, D: (i, k) => (memo[i + "_" + k] ||= this.tramo(pts[i], pts[k])), cfg: { servicio: a.servicio, colchon: a.colchon, maxParadas: a.maxParadas, juntar: a.juntar, cerca: a.cerca, inicio, fin: a.fin, pGaby: pts[1] ? 1 : 0 } };
   }
   async plan(dia) {
     const a = this.ajustes(), act = this.activa(), enViaje = act && act.dia === dia ? act.ids : [];
