@@ -1,0 +1,31 @@
+name = "avisos-cumples"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+# Va en la misma cuenta de Cloudflare donde están las bases clientes-abba, clientes-gaby y clientes-ruiz.
+# Los tres ID se sacan con:  npx wrangler d1 list
+
+[[d1_databases]]
+binding = "ABBA"
+database_name = "clientes-abba"
+database_id = "ID-ABBA"
+
+[[d1_databases]]
+binding = "GABY"
+database_name = "clientes-gaby"
+database_id = "ID-GABY"
+
+[[d1_databases]]
+binding = "RUIZ"
+database_name = "clientes-ruiz"
+database_id = "ID-RUIZ"
+
+# prueba = no manda nada · vendedor = le llega al vendedor por Telegram · sms = le llega solo al cliente
+[vars]
+MODO_ABBA = "prueba"
+MODO_GABY = "prueba"
+MODO_RUIZ = "prueba"
+
+# Cada 10 minutos; el worker solo manda de 12 p. m. a 6 p. m., hora de la floristería.
+[triggers]
+crons = ["*/10 * * * *"]
