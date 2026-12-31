@@ -12,6 +12,8 @@ const cifras = (s) => String(s || "").replace(/\D/g, "");
 const h12 = (m) => `${Math.floor(m / 60) % 12 || 12}:${String(Math.round(m) % 60).padStart(2, "0")} ${m < 720 ? "am" : "pm"}`;
 const diaTxt = (d, hoy) => { const n = Math.round((Date.parse(d) - Date.parse(hoy)) / 864e5), s = new Intl.DateTimeFormat("es", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }).format(Date.parse(d)).replace(", ", " "); return n === 0 ? `hoy ${s}` : n === 1 ? `mañana ${s}` : s; };
 const calle = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").slice(0, 4).join(" ");
+// Una orden anotada en el chat sin decir cuánto debe no se da por pagada
+const debe = (o) => (o.src.saldo > 0 ? `💵 <b>Debe $${o.src.saldo.toLocaleString("en-US", { maximumFractionDigits: 2 })}</b>` : o.tg ? "" : o.src.sinTotal ? "⚠️ La orden no tiene el total: pregunta si debe" : "✅ Pagada");
 const cuantos = (n) => `${n} ${n === 1 ? "delivery" : "deliveries"}`;
 const AYUDA = "Escríbeme o mándame una nota de voz con el delivery y lo pongo en el calendario del repartidor. Por ejemplo:\n\n<i>ABBA, mañana a las 3 pm, 1234 SW 8th St, Miami 33135, ramo de 100 rosas, cliente Ana 305 555 0123</i>\n\nTambién puedes preguntarme a qué hora conviene: <i>tengo un delivery mañana para el 33178</i>.\n\n/hoy: los deliveries de hoy\n/manana: los de mañana\n/delivery: agregar uno desde un grupo, con los datos en el mismo mensaje";
 
@@ -30,7 +32,9 @@ export const telegram = {
     return b.length ? { reply_markup: { inline_keyboard: b.map((f) => f.map(([text, v]) => (link(v) ? { text, url: v } : { text, callback_data: v }))) } } : {};
   },
   async decir(chat, texto, botones) {
-    const mandar = (id) => this.llamar("sendMessage", { chat_id: id, text: texto.slice(0, 4000), parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...this.teclas(botones) });
+    // Telegram corta en 4096 letras: un día con muchas entregas va en varios mensajes, partido entre líneas
+    const partes = [""]; for (const x of texto.split("\n")) { const u = partes.length - 1; if (partes[u] && (partes[u] + x).length > 3900) partes.push(x.slice(0, 3900)); else partes[u] += (partes[u] ? "\n" : "") + x.slice(0, 3900); }
+    let van = 0; const mandar = async (id) => { for (; van < partes.length; van++) await this.llamar("sendMessage", { chat_id: id, text: partes[van], parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...(van === partes.length - 1 ? this.teclas(botones) : {}) }); };
     try { await mandar(chat); }
     catch (e) { console.warn(e.message); if (e.nuevo) { this.mudarChat(chat, e.nuevo); await mandar(e.nuevo).catch((x) => console.warn(x.message)); } else if (e.codigo === 403) this.quitarChat(chat); } // bloqueó el bot
   },
@@ -72,6 +76,10 @@ export const telegram = {
         await this.llamar("setWebhook", { url: origen + "/telegram", secret_token: secreto, allowed_updates: ["message", "callback_query"], drop_pending_updates: true });
         await this.llamar("setMyCommands", { commands: [{ command: "hoy", description: "Deliveries de hoy" }, { command: "manana", description: "Deliveries de mañana" }, { command: "delivery", description: "Agregar un delivery" }, { command: "ayuda", description: "Cómo se usa" }] });
       } catch (e) { console.warn(e.message); if (viejo) this.poner("tg", viejo); else this.sql.exec("DELETE FROM kv WHERE k='tg'"); throw new Fallo(502, "telegram", "Telegram no respondió. Intenta otra vez."); }
+    } else if (b.ruta) { // mandar ya la ruta de un día a los chats que ven todo
+      const dia = String(b.ruta), chats = (this.bot()?.chats || []).filter((c) => c.rol === "todo"); if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) throw new Fallo(400, "invalid", "Falta el día.");
+      if (!chats.length) throw new Fallo(409, "sin_chats", "Todavía no hay ningún chat que reciba las rutas.");
+      const texto = await this.calendarioTg(dia, "todo"); for (const c of chats) await this.decir(c.id, texto);
     } else if (b.quitar) {
       const c = this.bot()?.chats.find((x) => String(x.id) === String(b.quitar));
       if (c) { this.quitarChat(c.id); const t = this.bot(); t.codigos[c.rol] = this.codigoTg(); this.poner("tg", t); } // el enlace viejo deja de servir
@@ -226,7 +234,7 @@ marca: "gaby" for Gaby Flowers, "abba" for ABBA Roses (also written Ava or Abba)
     const ag = await this.verAgenda();
     for (const o of os) {
       const e = this.ef(o), z = this.resumen(o), botones = [], rec = await this.recomendar(o.id, ag, botones);
-      await this.publicar(o.src.marca, [`🚚 <b>Delivery nuevo · ${EMP[o.src.marca]} #${h(o.src.no)}</b>`, `📅 ${e.dia ? h(diaTxt(e.dia, d)) : "Sin día"}${e.hora ? " · " + h(this.horaTg(e.hora)) : ""}`, `📍 ${h([z.zona, z.zip].filter(Boolean).join(" ") || e.direccion || "Falta la dirección")}`, o.src.producto && `💐 ${h(o.src.producto)}`, rec && "\n" + rec].filter(Boolean).join("\n"), botones);
+      await this.publicar(o.src.marca, [`🚚 <b>Delivery nuevo · ${EMP[o.src.marca]} #${h(o.src.no)}</b>`, `📅 ${e.dia ? h(diaTxt(e.dia, d)) : "Sin día"}${e.hora ? " · " + h(this.horaTg(e.hora)) : ""}`, `📍 ${h(e.direccion || "Falta la dirección")}`, o.src.producto && `💐 ${h(o.src.producto)}`, debe(o), rec && "\n" + rec].filter(Boolean).join("\n"), botones);
       // a la otra empresa solo se le dice que comparten ruta, sin datos del cliente
       const v = (ag.dias[e.dia]?.viajes || []).find((y) => y.paradas.some((p) => p.id === o.id)), otra = v && ag.ordenes.find((y) => y.marca !== o.src.marca && v.paradas.some((p) => p.id === y.id));
       if (otra) for (const c of this.bot().chats) if (c.rol === otra.marca) await this.decir(c.id, `🔗 Un delivery de ${EMP[o.src.marca]}${z.zona ? " en " + h(z.zona) : ""} va en la misma ruta que tu #${h(otra.no)}. El carro sale a las ${h12(v.sale)} (${h(diaTxt(e.dia, d))}).`);
@@ -234,11 +242,12 @@ marca: "gaby" for Gaby Flowers, "abba" for ABBA Roses (also written Ava or Abba)
   },
   async calendarioTg(dia, rol) {
     const d = this.hoyTg(), a = this.ajustes(), os = this.ordenes(dia, dia).filter((o) => this.viva(o)), pl = await this.plan(dia), por = (id) => this.resumen(this.orden(id));
-    const linea = (r, extra = "") => `• ${r.hora == null ? "sin hora" : h12(r.hora)} · ${rol === "todo" || rol === r.marca ? "#" + h(r.no) + " " : ""}${r.empresa}${r.zona ? " · " + h(r.zona) : ""}${extra}`;
+    // el número y la dirección completa, solo a quien ve esa empresa
+    const linea = (r, extra = "") => { const suya = rol === "todo" || rol === r.marca, o = suya && this.orden(r.id), dir = o && this.ef(o).direccion, pago = o && debe(o); return `• ${r.hora == null ? "sin hora" : h12(r.hora)} · ${suya ? `<b>#${h(r.no)}</b> ` : ""}${r.empresa}${r.zona && !dir ? " · " + h(r.zona) : ""}${extra}${dir ? "\n   📍 " + h(dir) : ""}${pago ? "\n   " + pago : ""}`; };
     const l = [`<b>${h(diaTxt(dia, d))}</b> · ${cuantos(os.length)}`, `El repartidor trabaja de ${h12(a.inicio)} a ${h12(a.fin)}.`];
     const ruta = os.filter((o) => o.estado === "en_camino" || this.activa()?.ids.includes(o.id) && o.estado === "pendiente"), hechas = os.filter((o) => ["entregada", "fallida"].includes(o.estado));
     if (ruta.length) l.push("", "<b>En la calle</b>", ...ruta.map((o) => linea(this.resumen(o))));
-    pl.viajes.forEach((v, i) => l.push("", `<b>Ruta ${i + 1}</b> · sale ${h12(v.sale)}, vuelve ${h12(v.regresa)}`, ...v.paradas.map((p) => linea(por(p.id), p.tarde > 2 ? ` ⚠️ ${p.tarde} min tarde` : ""))));
+    pl.viajes.forEach((v, i) => l.push("", `<b>Ruta ${i + 1}</b> · sale ${h12(v.sale)}, vuelve ${h12(v.regresa)}`, ...v.paradas.map((p) => linea(por(p.id), ` · llega ${h12(p.llega)}${p.tarde > 2 ? ` ⚠️ ${p.tarde} min tarde` : ""}`))));
     if (pl.sin.length) l.push("", "<b>Sin ruta todavía</b>", ...pl.sin.map((x) => linea(por(x.id), x.falta ? " · " + h(x.falta.toLowerCase()) : "")));
     if (hechas.length) l.push("", "<b>Ya pasaron</b>", ...hechas.map((o) => linea(this.resumen(o), o.estado === "entregada" ? " ✅" : " ❌")));
     return l.join("\n");

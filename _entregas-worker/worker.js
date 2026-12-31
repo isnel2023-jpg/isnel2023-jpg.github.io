@@ -509,7 +509,7 @@ export class Entregas extends DurableObject {
     const v = this.viaje(); if (!v || !v.ids.includes(o.id)) return;
     const primera = !v.salio, e = this.ef(o), g = this.punto(e.direccion), min = this.camino(v, g?.p); if (primera) v.salio = o.salio;
     v.ahora = { id: o.id, min }; this.guardarViaje(v);
-    this.alFondo(() => this.publicar(null, `🚗 <b>${primera ? "Salió del warehouse" : "Sigue"} con #${lt(o.src.no)} de ${NOMBRE[o.src.marca]}</b> a las ${this.hora12(o.salio)}.${g?.zona ? `\n📍 ${lt(g.zona)}` : ""}${min ? `\nDebería llegar como a las ${this.hora12(o.salio + min * 6e4)}${e.hora ? `. Pedida para ${lt(this.horaTg(e.hora) || e.hora)}` : ""}.` : ""}`));
+    this.alFondo(() => this.publicar(null, `🚗 <b>${primera ? "Salió del warehouse" : "Sigue"} con #${lt(o.src.no)} de ${NOMBRE[o.src.marca]}</b> a las ${this.hora12(o.salio)}.${e.direccion || g?.zona ? `\n📍 ${lt(e.direccion || g.zona)}` : ""}${min ? `\nDebería llegar como a las ${this.hora12(o.salio + min * 6e4)}${e.hora ? `. Pedida para ${lt(this.horaTg(e.hora) || e.hora)}` : ""}.` : ""}`));
   }
   esperaMin(o) { const p = o.pago; return p?.t ? Math.max(0, Math.round(((p.tResp || (p.resp ? p.t : o.fin || Date.now())) - p.t) / 6e4)) : 0; } // el tiempo esperando la aprobación no es demora suya
   anotarFin(o) { // devuelve la línea de tiempo para el aviso
