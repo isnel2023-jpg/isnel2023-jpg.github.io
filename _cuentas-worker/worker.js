@@ -109,6 +109,7 @@ const BRANDS = {
       { id: "Transferencia", color: "#4A4E69", kind: "skip" },
       { id: "Aviso de Square", color: "#3E4C59", kind: "skip" },
       { id: "Publicidad", color: "#FF5CDB" },
+      { id: "Efectivo", color: "#7BC67E", kind: "skip" }, // plata que pasa del banco a la caja o al revés: no es gasto ni venta
     ],
     // Gastos que no hace falta preguntar. Van después de las reglas que el dueño haya puesto.
     obvious: [
@@ -118,6 +119,7 @@ const BRANDS = {
       { re: /\b(uber ?\*? ?eats|ubereats|doordash|dd ?\*? ?doordash|grubhub|mcdonald'?s|starbucks|dunkin|burger king|wendy'?s|chick-fil-a|chipotle|taco bell|subway|pollo tropical|domino'?s|little caesars)\b/i, tag: "Comida" },
       { re: /\b(florist suppl|floral suppl|flower wholesale|dollar ?tree|michaels|hobby lobby)/i, tag: "Materiales y extras" },
       { re: /\b(monthly service fee|service charge|overdraft fee|wire fee|atm fee|foreign transaction fee)\b/i, tag: "Impuestos y banco" },
+      { re: /\b(atm (cash )?withdrawal|cash withdrawal|withdrawal.*\batm)\b/i, tag: "Efectivo" },
     ],
     // El depósito que Square manda al banco ya viene con la comisión descontada.
     rules: [
@@ -136,6 +138,7 @@ const BRANDS = {
     weekStart: 0, // domingo a sábado, como el cuadre de los sábados
     reportHour: 20, // sábado 8 p.m. de Miami
     reportTitle: "CUADRE DEL SÁBADO",
+    cash: true, // lleva también la cuenta del efectivo
     orders: true, // pagos de muchos clientes: se comparan con las órdenes
   },
 };
@@ -313,6 +316,7 @@ function publicSettings(s) {
     bankFrom: s.bankFrom || B.bankFrom,
     cutoff: s.cutoff || null,
     zero: s.zero || null,
+    cash: B.cash ? s.cash || null : undefined,
     emailFeed: { ready: !!s.ingestKey, masks: s.accountMasks || [], lionMail: s.lionMail || "", last: s.lastEmail || null, sheets: B.orders ? s.sheets || [] : undefined, lastOrders: B.orders ? s.lastOrders || null : undefined },
     email: s.email || "",
     emailReady: !!s.resendKey,
@@ -327,7 +331,7 @@ function publicSettings(s) {
 // Zelle, traslados y depósitos: la misma persona puede ser salario, bono, ahorro o pago de un cliente.
 // Por eso nunca se aprenden como regla; el bot pregunta cada vez.
 const P2P = /\b(zelle|venmo|cash ?app|paypal|transfer|transferencia|wire|online payment|deposit|dep[oó]sito)\b/i;
-const canLearn = (t) => !P2P.test(((t.merchant || "") + " " + (t.name || "")));
+const canLearn = (t) => !t.cash && !P2P.test(((t.merchant || "") + " " + (t.name || "")));
 const genericRule = (r) => r.match && P2P.test(r.match) && !r.amount;
 
 function autoTag(tx, s) {
@@ -871,7 +875,7 @@ const tagEmoji = {
 const em = (tag) => tagEmoji[tag] || "🏷";
 
 // ¿Es un Zelle de un cliente? (solo en negocios con ciudades)
-const isSale = (t) => !!B.cities && t.amount > 0 && t.source !== "square" && /zelle/i.test(`${t.merchant || ""} ${t.name || ""}`);
+const isSale = (t) => !!B.cities && t.amount > 0 && t.source !== "square" && !!(t.cash || /zelle/i.test(`${t.merchant || ""} ${t.name || ""}`));
 // Teclado corto para esos pagos: la ciudad y nada más
 function cityKeyboard(s, t) {
   const row = B.cities.map((c) => ({ text: `💰 ${c}`, callback_data: `c|${s.clients.indexOf(c)}|${t.id}`.slice(0, 64) })).filter((b) => !b.callback_data.startsWith("c|-1"));
@@ -1104,6 +1108,15 @@ async function tgWebhook(req, env, u) {
       return new Response("ok");
     }
     if (t.source === "square") { await tg(s, "answerCallbackQuery", { callback_query_id: q.id }); return new Response("ok"); }
+    if (kind === "X") {
+      if (t.cash) { // solo lo anotado a mano en efectivo se puede borrar desde aquí
+        const rest = txs.filter((x) => x !== t);
+        await putJ(env, "tx", rest);
+        await tg(s, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, parse_mode: "HTML", text: `🗑 Borrado: ${money(Math.abs(t.amount))} ${esc(t.name)}${cashLine(s, rest)}` });
+      }
+      await tg(s, "answerCallbackQuery", { callback_query_id: q.id });
+      return new Response("ok");
+    }
     if (kind === "e") {
       await tg(s, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: tagKeyboard(s, t, false, txs, orders) });
       await tg(s, "answerCallbackQuery", { callback_query_id: q.id });
@@ -1194,7 +1207,7 @@ Ej: <i>Salario Ana</i>, <i>Canva</i>, <i>Gasolina</i>`
   const isInvite = s.telegram.chat_id && s.telegram.invite && same(arg, s.telegram.invite) && !chatOk(m.chat.id)
     && Date.now() - (s.telegram.inviteAt || 0) < 48 * 3600e3 && (s.telegram.extra || []).length < 5;
   if (text.startsWith("/start") || isOwnerCode || isInvite) {
-    const welcome = `${B.emoji} <b>${B.app} conectado.</b>\n\nTe aviso cada vez que entre o salga plata. Si no sé qué fue un gasto, te pregunto y tú lo marcas con un botón. Lo que se repite lo aprendo solo.\n\n<b>Comandos</b>\n/semana  cómo va la semana\n/mes  cómo va el mes\n/saldo  saldo del banco\n/pendientes  gastos sin explicar\n/gasto 25 comida almuerzo  anotar a mano\n/ingreso 500 cliente  anotar un pago${B.orders ? "\n/porcobrar  órdenes con saldo pendiente" : ""}`;
+    const welcome = `${B.emoji} <b>${B.app} conectado.</b>\n\nTe aviso cada vez que entre o salga plata. Si no sé qué fue un gasto, te pregunto y tú lo marcas con un botón. Lo que se repite lo aprendo solo.\n\n<b>Comandos</b>\n/semana  cómo va la semana\n/mes  cómo va el mes\n/saldo  saldo del banco\n/pendientes  gastos sin explicar\n/gasto 25 comida almuerzo  anotar a mano\n/ingreso 500 cliente  anotar un pago${B.orders ? "\n/porcobrar  órdenes con saldo pendiente" : ""}${B.cash ? "\n/efectivo  cuánto efectivo hay" : ""}`;
     const name = (m.from && (m.from.first_name || m.from.username)) || "";
     if (isOwnerCode) {
       s.telegram.chat_id = m.chat.id;
@@ -1315,6 +1328,7 @@ ${em(tagObj.id)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</
     }
   }
 
+  if (await cashMessage(env, s, txs, orders, text, say, (mm, id) => rememberAsk(env, mm, id, m.chat.id))) return new Response("ok");
   const cmd = text.split(/\s+/)[0].toLowerCase().replace(/@.*/, "");
   if (cmd === "/semana" || cmd === "/mes") {
     const d = today();
@@ -1334,8 +1348,8 @@ ${em(tagObj.id)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</
   if (cmd === "/saldo") {
     const store = await getJ(env, "plaid", { items: [] });
     const accs = store.items.flatMap((i) => i.accounts || []);
-    if (!accs.length) { await say("Todavía no hay banco conectado."); return new Response("ok"); }
-    await say(accs.map((a) => `🏦 ${esc(a.name)} ••${esc(a.mask || "")}: <b>${money(a.available ?? a.current)}</b> disponible${a.available != null && a.current != null && a.available !== a.current ? ` <i>(${money(a.current)} sin descontar lo pendiente)</i>` : ""}`).join("\n"));
+    if (!accs.length) { await say("Todavía no hay banco conectado." + (B.cash ? cashLine(s, txs) : "")); return new Response("ok"); }
+    await say(accs.map((a) => `🏦 ${esc(a.name)} ••${esc(a.mask || "")}: <b>${money(a.available ?? a.current)}</b> disponible${a.available != null && a.current != null && a.available !== a.current ? ` <i>(${money(a.current)} sin descontar lo pendiente)</i>` : ""}`).join("\n") + (B.cash ? cashLine(s, txs) : ""));
     return new Response("ok");
   }
   if (cmd === "/pendientes") {
@@ -1355,6 +1369,7 @@ ${em(tagObj.id)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</
     const rest = parts.join(" ");
     const low = rest.toLowerCase();
     const t = { id: "m_" + b64url(rnd(9)), date: today(), amount: r2(cmd === "/gasto" ? -amount : amount), name: rest || (cmd === "/gasto" ? "Gasto" : "Ingreso"), merchant: "", source: "manual", manualTag: true };
+    if (B.cash && CASH_WORD.test(low)) { t.cash = true; t.cashAt = new Date().toISOString(); }
     if (cmd === "/ingreso") {
       t.tag = "Ingresos";
       t.client = s.clients.find((c) => low.includes(c.toLowerCase().split(" ")[0])) || undefined;
@@ -1366,12 +1381,12 @@ ${em(tagObj.id)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</
     }
     txs.unshift(t);
     await putJ(env, "tx", txs);
-    await say(`${em(t.tag)} Anotado: <b>${t.amount >= 0 ? "+" : "−"}${money(amount)}</b> ${esc(t.name)} → <b>${esc(t.client || t.tag)}</b>`, {
+    await say(`${em(t.tag)} Anotado: <b>${t.amount >= 0 ? "+" : "−"}${money(amount)}</b> ${esc(t.name)} → <b>${esc(t.client || t.tag)}</b>${t.cash ? cashLine(s, txs) : ""}`, {
       reply_markup: { inline_keyboard: [[{ text: "✏️ Cambiar etiqueta", callback_data: `e|0|${t.id}` }]] },
     });
     return new Response("ok");
   }
-  await say(`Comandos: /semana /mes /saldo /pendientes${B.orders ? " /porcobrar" : ""} /gasto /ingreso\nPara explicar un gasto, respóndele al mensaje donde te pregunté.`);
+  await say(`Comandos: /semana /mes /saldo /pendientes${B.orders ? " /porcobrar" : ""}${B.cash ? " /efectivo" : ""} /gasto /ingreso\nPara explicar un gasto, respóndele al mensaje donde te pregunté.`);
   return new Response("ok");
 }
 
@@ -1396,6 +1411,105 @@ const WORDS = {
   Transferencia: ["transferencia", "pasé a", "pase a", "mi cuenta"],
   Ahorro: ["ahorro", "ahorros"],
 };
+
+// ---------------------------------------------------------------- efectivo
+// La caja empieza con lo que contaron (s.cash: base, date, at). Desde ahí suma y resta lo anotado en efectivo (t.cash)
+// y lo que pasa entre el banco y la caja (movimientos del banco con la etiqueta Efectivo).
+function cashNow(s, txs) {
+  if (!B.cash || !s.cash) return null;
+  let v = s.cash.base;
+  for (const t of txs) {
+    if (t.cash) { if (t.cashAt > s.cash.at && t.date >= s.cash.date) v += t.amount; } // lo anterior ya estaba en lo contado
+    else if (t.date > s.cash.date) for (const x of parts(t)) if (x.tag === "Efectivo") v -= x.amount;
+  }
+  return r2(v);
+}
+const setCash = (s, base) => { s.cash = { base: r2(base), date: today(), at: new Date().toISOString() }; };
+const newCash = (amount, name) => ({ id: "m_" + b64url(rnd(9)), date: today(), amount: r2(amount), name, merchant: "", source: "manual", manualTag: true, cash: true, cashAt: new Date().toISOString() });
+const cashLine = (s, txs) => { const v = cashNow(s, txs); return v == null ? "\n<i>Todavía no sé cuánto efectivo hay. Cuéntenlo y escríbanme, por ejemplo: hay 800 en efectivo</i>" : `\n💵 Efectivo: <b>${money(v)}</b>`; };
+const CASH_WORD = /\b(efectivo|cash(?! ?app))\b/;
+const CASH_HELP = "Escríbeme así:\n<code>pagué 600 en efectivo renta</code>\n<code>entraron 170 en efectivo orden 289</code>\n<code>hay 800 en efectivo</code> (cuando lo cuenten)";
+// "1,500" y "1.500" son mil quinientos; "12.50" son doce con cincuenta
+const toNum = (x) => Number(/^\d{1,3}([.,]\d{3})+$/.test(x) ? x.replace(/[.,]/g, "") : /^\d{1,3}(,\d{3})+\.\d{1,2}$/.test(x) ? x.replace(/,/g, "") : x.replace(",", "."));
+function readCash(text, s, orders) {
+  let low = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const res = {};
+  const om = low.match(/\b(orden|abba|hou)\s*(?:numero|no\.?)?\s*[#-]?\s*0*(\d{1,5})\b/);
+  if (om) {
+    low = low.replace(om[0], " ");
+    res.orderText = om[2];
+    res.order = findOrder((om[1] === "hou" || /\bhouston\b/.test(low) ? "HOU-" : "ABBA-") + om[2], orders);
+  }
+  const N = "\\$?\\s*(\\d+(?:[.,]\\d+)*)";
+  const nums = [...low.matchAll(new RegExp(N, "g"))].map((x) => toNum(x[1]));
+  const near = [...low.matchAll(new RegExp(N + "\\s*(?:dolares|usd|dls)?\\s*(?:en|de|in)?\\s*(?:efectivo|cash(?! ?app))", "g"))].map((x) => toNum(x[1]));
+  res.amount = nums.length === 1 ? nums[0] : near.length === 1 ? near[0] : null;
+  res.many = nums.length > 1 && res.amount == null;
+  res.none = !nums.length;
+  const byName = s.tags.filter((x) => x.kind !== "in" && x.kind !== "skip").sort((a, b) => b.id.length - a.id.length).find((x) => low.includes(x.id.toLowerCase()));
+  const plain = (w) => w.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  res.tag = byName || s.tags.find((x) => x.kind !== "in" && x.kind !== "skip" && (WORDS[x.id] || []).some((w) => new RegExp("\\b" + plain(w).trim()).test(low)));
+  res.city = (B.cities || []).find((c) => low.includes(c.toLowerCase()));
+  const bank = /\b(saqu|saca|retir|cajero|deposit|consign|banco)/.test(low);
+  const count = /\b(hay|tenemos|tengo|queda\w*|contamos|conte)\b/.test(low);
+  const out = /\b(gast\w*|pague|pagamos|salio|salieron|compr\w+)\b/.test(low);
+  const inn = /\b(entr[aoe]\w*|recib\w*|cobr\w*|pagaron|vend\w*|ventas?|dieron)\b/.test(low);
+  const pago = /\bpago\b/.test(low); // "pagó" un cliente o "pago" de renta
+  const kinds = [bank && "bank", count && "count", out && "out", inn && "in"].filter(Boolean);
+  if (!kinds.length && pago) kinds.push(res.tag && !om ? "out" : "in");
+  res.kind = kinds.length === 1 ? kinds[0] : null;
+  return res;
+}
+// Devuelve true si el mensaje era sobre el efectivo
+async function cashMessage(env, s, txs, orders, text, say, remember) {
+  if (!B.cash) return false;
+  const cmd = text.split(/\s+/)[0].toLowerCase().replace(/@.*/, "");
+  const isCmd = cmd === "/efectivo";
+  if (!isCmd && (text.startsWith("/") || !CASH_WORD.test(text.toLowerCase()))) return false;
+  const body = isCmd ? text.replace(/^\S+\s*/, "") : text;
+  if (isCmd && /^\$?\s*\d+(?:[.,]\d+)*$/.test(body)) return cashCount(env, s, txs, toNum(body.replace(/[$\s]/g, "")), say);
+  const c = readCash(body, s, orders);
+  if (c.none) {
+    const last = txs.filter((t) => t.cash).slice(0, 6).map((t) => `${t.date.slice(8)}/${t.date.slice(5, 7)} <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</b> ${esc(t.name)}`).join("\n");
+    await say(`💵 <b>Efectivo</b>${cashLine(s, txs)}${last ? "\n\n" + last : ""}\n\n${CASH_HELP}`);
+    return true;
+  }
+  if (c.kind === "bank") {
+    await say("🏦 Eso no hace falta anotarlo. Cuando el banco lo reporte, márcalo como <b>Efectivo</b> y la caja se ajusta sola. Si lo hicieron hoy después de contar, vuelvan a contar la caja.");
+    return true;
+  }
+  if (!c.kind || !c.amount || c.many) {
+    await say(`🤔 No entendí bien y no anoté nada. ${CASH_HELP}`);
+    return true;
+  }
+  if (c.kind === "count") return cashCount(env, s, txs, c.amount, say);
+  if (c.orderText && !c.order) { await say(`No encontré la orden <b>${esc(c.orderText)}</b> y no anoté nada. Revisa el número.`); return true; }
+  const t = newCash(c.kind === "out" ? -c.amount : c.amount, "");
+  t.note = body.slice(0, 200);
+  if (c.kind === "in") {
+    t.tag = "Ingresos"; t.name = "Venta en efectivo";
+    if (c.order) linkOrder(t, c.order);
+    else if (c.city) t.client = c.city;
+    else { delete t.manualTag; t.asked = true; }
+  } else if (c.tag) { t.tag = c.tag.id; t.name = `${c.tag.id} en efectivo`; }
+  else { t.tag = "Otros"; t.name = "Gasto en efectivo"; delete t.manualTag; t.asked = true; }
+  txs.unshift(t);
+  await putJ(env, "tx", txs);
+  const del = { text: "🗑 Borrar", callback_data: `X|0|${t.id}` };
+  const kb = t.asked ? askKeyboard(s, t, txs, orders).inline_keyboard.concat([[del]]) : [[{ text: "✏️ Cambiar", callback_data: `e|0|${t.id}` }, del]];
+  const where = t.asked ? (t.amount > 0 ? `\n\n¿${B.cities.join(" o ")}?` : "\n\n¿De qué fue?") : ` → <b>${esc(t.order || t.client || t.tag)}</b> ✅`;
+  const m = await say(`💵 <b>${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount))}</b> ${esc(t.name)}${where}${cashLine(s, txs)}`, { reply_markup: { inline_keyboard: kb } });
+  if (t.asked) await remember(m, t.id);
+  return true;
+}
+async function cashCount(env, s, txs, n, say) {
+  const had = cashNow(s, txs);
+  setCash(s, n);
+  await putJ(env, "settings", s);
+  const dif = had == null ? 0 : r2(n - had);
+  await say(`💵 Listo, hay <b>${money(n)}</b> en efectivo.${dif ? `\nSegún lo anotado tenía que haber ${money(had)}: ${dif > 0 ? "sobran" : "faltan"} <b>${money(Math.abs(dif))}</b>.` : ""}`);
+  return true;
+}
 
 // ---------------------------------------------------------------- reportes
 function counts(t, tags) {
@@ -1525,6 +1639,8 @@ async function buildReport(env, kind, refDate) {
     balance: plaidStore.items.length ? r2(balance) : null,
     text: narrate(cur, prev, kind),
   };
+  const cash = cashNow(s, txs);
+  if (cash != null) rep.cash = cash;
   if (B.orders) {
     const orders = await getJ(env, "orders", []);
     if (orders.length) {
@@ -1572,7 +1688,7 @@ async function tgReport(s, rep) {
   const tags = groupLines(rep.cur, 10, bars);
   const cl = rep.cur.byClient.map((c) => `💰 ${esc(c.client)}: <b>${money(c.total)}</b>`).join("\n");
   const head = rep.kind === "month" ? "🗓 <b>CIERRE DEL MES</b>" : `📈 <b>${B.reportTitle}</b>`;
-  const html = `${head}\n<b>${esc(rep.title)}</b>\n\n🟢 Entró <b>${money(rep.cur.income)}</b>\n🔴 Salió <b>${money(rep.cur.expenses)}</b>\n${rep.cur.net >= 0 ? "✨" : "⚠️"} Ganancia <b>${money(rep.cur.net)}</b>${rep.balance != null ? `\n🏦 Saldo <b>${money(rep.balance)}</b>` : ""}\n\n${cl}\n\n<b>En qué se fue la plata</b>\n${tags || "Sin gastos."}\n\n${B.emoji} ${esc(rep.text)}`;
+  const html = `${head}\n<b>${esc(rep.title)}</b>\n\n🟢 Entró <b>${money(rep.cur.income)}</b>\n🔴 Salió <b>${money(rep.cur.expenses)}</b>\n${rep.cur.net >= 0 ? "✨" : "⚠️"} Ganancia <b>${money(rep.cur.net)}</b>${rep.balance != null ? `\n🏦 Saldo <b>${money(rep.balance)}</b>` : ""}${rep.cash != null ? `\n💵 Efectivo <b>${money(rep.cash)}</b>` : ""}\n\n${cl}\n\n<b>En qué se fue la plata</b>\n${tags || "Sin gastos."}\n\n${B.emoji} ${esc(rep.text)}`;
   try {
     await tg(s, "sendMessage", { _all: true, chat_id: s.telegram.chat_id, parse_mode: "HTML", text: html.slice(0, 4000), reply_markup: { inline_keyboard: [[{ text: "Abrir el panel", url: B.panel }]] } });
     return true;
@@ -1833,6 +1949,16 @@ async function handle(req, env) {
       return json(req, { ok: true });
     }
 
+    // Cuánto efectivo contaron
+    if (p === "/cash" && req.method === "POST" && B.cash) {
+      const n = Number(body.base);
+      if (body.base === "" || body.base == null || !isFinite(n) || n < 0) return fail(req, 400, "cash", "Escribe cuánto efectivo hay, ej: 800");
+      const s = await settings(env);
+      setCash(s, n);
+      await putJ(env, "settings", s);
+      return json(req, { settings: publicSettings(s) });
+    }
+
     if (p === "/sync" && req.method === "POST") return json(req, { ok: true, sync: await syncAll(env) });
 
     // Usar solo lo que dice el banco: borra lo anotado a mano y vuelve a bajar todo el historial que dé Plaid.
@@ -1861,10 +1987,12 @@ async function handle(req, env) {
         }
         const store = await getJ(env, "plaid", { items: [] });
         const balance = r2(store.items.flatMap((i) => i.accounts || []).reduce((a, x) => a + (x.available ?? x.current ?? 0), 0));
+        const cash = cashNow(s, txs);
         const arch = { at: Date.now(), date: today(), rows: (old ? old.rows : []).concat(txs) };
         await putJ(env, "archive", arch);
         await putJ(env, "tx", []);
         s.zero = { at: new Date(arch.at).toISOString(), date: arch.date, balance, cutoff: s.cutoff || (s.zero && s.zero.cutoff) || undefined };
+        if (cash != null) setCash(s, cash); // el efectivo que hay sigue ahí
         delete s.cutoff; // desde cero ya no aplica el cierre de antes (se guarda para deshacer y para reportes viejos)
         await putJ(env, "settings", s);
         return { archived: txs.length, balance };
@@ -1881,7 +2009,7 @@ async function handle(req, env) {
       let dropped = 0;
       if (body.dropManual) {
         const txs = await getJ(env, "tx", []);
-        const keep = txs.filter((t) => t.source !== "manual");
+        const keep = txs.filter((t) => t.source !== "manual" || t.cash); // el efectivo no sale en el banco
         dropped = txs.length - keep.length;
         await putJ(env, "tx", keep);
       }
@@ -1940,6 +2068,7 @@ async function handle(req, env) {
             source: "manual",
             manualTag: true,
           };
+          if (B.cash && it.cash) { t.cash = true; t.cashAt = new Date().toISOString(); }
           txs.push(t);
         }
       }

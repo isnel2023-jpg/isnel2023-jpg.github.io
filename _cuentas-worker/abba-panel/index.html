@@ -92,6 +92,11 @@
             <div class="sub" id="bankSub">Conecta tu banco en Ajustes</div>
           </div>
           <div class="card mini">
+            <div class="kicker">Efectivo</div>
+            <div class="mid" id="cashBal">—</div>
+            <div class="sub"><span id="cashSub"></span> <button class="link" id="cashBtn" type="button">Contar</button></div>
+          </div>
+          <div class="card mini">
             <div class="kicker">Por explicar</div>
             <div class="mid" id="pendCount">0</div>
             <div class="sub">gastos que el bot te está preguntando</div>
@@ -241,6 +246,7 @@
     <label>Monto<input id="addAmount" type="number" step="0.01" min="0" required placeholder="0.00"></label>
     <label>Qué fue<input id="addName" required placeholder="Ej: Cintas, Gasolina…"></label>
     <label>Fecha<input id="addDate" type="date" required></label>
+    <label style="display:flex;flex-direction:row;align-items:center;gap:10px"><input id="addCash" type="checkbox" style="width:auto;margin:0"> En efectivo</label>
     <label id="addTagL">Etiqueta<select id="addTag"></select></label>
     <div id="addIncome" hidden>
       <label>Ciudad<select id="addClient"></select></label>
@@ -259,6 +265,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="config.js?v=2"></script>
-<script src="app.js?v=13"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>

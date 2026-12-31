@@ -115,10 +115,22 @@
   const CUT = () => (D.settings.cutoff && D.settings.cutoff.date) || "";
   const isPend = (t) => (!CUT() || t.date >= CUT()) && (t.asked || (t.source !== "manual" && !t.manualTag && t.auto !== "regla"));
   // en ABBA un Zelle que entra es una venta: solo falta decir la ciudad
-  const isSale = (t) => BR.orders && t.amount > 0 && t.source !== "square" && /zelle/i.test(`${t.merchant || ""} ${t.name || ""}`);
+  const isSale = (t) => BR.orders && t.amount > 0 && t.source !== "square" && (t.cash || /zelle/i.test(`${t.merchant || ""} ${t.name || ""}`));
   const tagName = (id) => (BR.orders && id === "Ingresos" ? "Ventas" : id);
   // un movimiento dividido cuenta como varias partes
   const parts = (t) => (Array.isArray(t.splits) && t.splits.length ? t.splits.map((p) => Object.assign({}, t, { tag: p.tag, amount: t.amount < 0 ? -Math.abs(p.amount) : Math.abs(p.amount) })) : [t]);
+
+  // efectivo: lo último que contaron, más y menos lo anotado desde entonces (igual que en el servidor)
+  function cashNow() {
+    const c = D.settings.cash;
+    if (!c) return null;
+    let v = c.base;
+    for (const t of D.tx) {
+      if (t.cash) { if (t.cashAt > c.at && t.date >= c.date) v += t.amount; }
+      else if (t.date > c.date) for (const x of parts(t)) if (x.tag === "Efectivo") v -= x.amount;
+    }
+    return Math.round(v * 100) / 100;
+  }
 
   function sum(from, to) {
     let inc = 0, out = 0;
@@ -198,6 +210,11 @@
       countUp($("#bankBal"), accs.reduce((a, x) => a + (x.available ?? x.current ?? 0), 0), (v) => money(v));
       $("#bankSub").textContent = accs.map((a) => `${a.name} ••${a.mask || ""}`).join(" · ");
     } else { $("#bankBal").textContent = "—"; $("#bankSub").textContent = "Conecta tu banco en Ajustes"; }
+    if ($("#cashBal")) {
+      const v = cashNow();
+      if (v == null) $("#cashBal").textContent = "—"; else countUp($("#cashBal"), v, (x) => money(x));
+      $("#cashSub").textContent = v == null ? "Cuenten la caja y pongan cuánto hay" : `Contado el ${+D.settings.cash.date.slice(8)} ${MESES[+D.settings.cash.date.slice(5, 7) - 1]}: ${money(D.settings.cash.base)}`;
+    }
     $("#pendCount").textContent = D.tx.filter(isPend).length;
     const top = D.tx.filter((t) => t.date >= r.from && t.date <= r.to && t.amount < 0 && !skip(t)).sort((a, b) => a.amount - b.amount)[0];
     $("#topExp").textContent = top ? money(-top.amount) : "—";
@@ -289,7 +306,7 @@
     const when = `${d.getUTCDate()} ${MESES[d.getUTCMonth()]}`;
     return `<li class="tx" style="--c:${c}" data-id="${esc(t.id)}">
       <div class="av">${av}</div>
-      <div class="nm"><b>${esc(t.merchant || t.name)}</b><span>${when}${t.client ? " · " + esc(t.client) : ""}${t.order ? " · 🌹 " + esc(t.order) : ""}${t.source === "manual" ? " · a mano" : ""}${t.note ? ` · <span class="note">“${esc(t.note)}”</span>` : ""}${t.pending ? '<span class="pend">PENDIENTE</span>' : ""}</span></div>
+      <div class="nm"><b>${esc(t.merchant || t.name)}</b><span>${when}${t.client ? " · " + esc(t.client) : ""}${t.order ? " · 🌹 " + esc(t.order) : ""}${t.cash ? " · 💵 efectivo" : t.source === "manual" ? " · a mano" : ""}${t.note ? ` · <span class="note">“${esc(t.note)}”</span>` : ""}${t.pending ? '<span class="pend">PENDIENTE</span>' : ""}</span></div>
       ${t.source === "square" ? `<span class="pill" style="--c:${c}" title="Se cuenta cuando Square la deposita">🟦 Aviso de Square</span>` : `<button class="pill ${pend ? "ask" : ""}" style="--c:${c}" data-pick="${esc(t.id)}">${pend ? (isSale(t) ? "💰 Venta · ¿ciudad?" : "❓ ¿Qué fue?") : (EMO[t.tag] || "🏷") + " " + esc(t.client && t.amount >= 0 ? t.client : tagName(t.tag))}</button>`}
       <div class="amt ${t.amount >= 0 ? "in" : "out"}">${t.amount >= 0 ? "+" : "−"}${money(Math.abs(t.amount)).slice(t.amount < 0 ? 1 : 0)}${t.source === "manual" ? `<button class="del" data-del="${esc(t.id)}" title="Borrar">✕</button>` : ""}</div>
     </li>`;
@@ -465,7 +482,7 @@
         ? `<div class="stack"><p class="muted">Llaves guardadas (${esc(pl.client_id)}) · modo <b>${pl.env === "production" ? "real" : "prueba"}</b></p>
            <button class="btn gold" id="plaidLink">${accs.length ? "Conectar otra cuenta" : "Conectar mi banco"}</button>
            <button class="link" id="plaidEdit">Cambiar llaves</button>
-           ${accs.length && (D.tx.some((t) => t.source === "manual") || D.settings.bankFrom !== (BR.bankFrom || "2000-01-01")) ? `<button class="btn" id="bankOnly">🏦 Usar solo el banco (borra lo anotado a mano y trae todo el historial)</button>` : ""}
+           ${accs.length && (D.tx.some((t) => t.source === "manual") || D.settings.bankFrom !== (BR.bankFrom || "2000-01-01")) ? `<button class="btn" id="bankOnly">🏦 Usar solo el banco (borra lo anotado a mano${BR.orders ? ", menos el efectivo," : ""} y trae todo el historial)</button>` : ""}
            ${accs.length ? (D.settings.zero ? `<button class="link" id="zeroUndo">Deshacer el empezar en cero</button>` : `<button class="btn" id="zeroBtn">🌱 Empezar en cero desde ahora</button><p class="muted">Quita todo lo anotado hasta este momento y deja solo el saldo del banco. Se puede deshacer.</p>`) : ""}</div>`
         : "") +
       `<form class="stack" id="plaidForm" ${pl.configured ? "hidden" : ""}>
@@ -594,7 +611,16 @@
     const it = { amount: addKind === "in" ? amt : -amt, name: $("#addName").value, date: $("#addDate").value };
     if (addKind === "in") { it.tag = "Ingresos"; const c = $("#addClient").value; if (c !== "Otro") it.client = c; it.orders = $("#addOrders").value || undefined; it.sales = $("#addSales").value || undefined; }
     else it.tag = $("#addTag").value;
+    if ($("#addCash") && $("#addCash").checked) it.cash = true;
     try { const r = await call("/tx", { body: it }); D.tx = r.tx; $("#addDlg").close(); render(); toast("Anotado"); } catch (err) { toast(err.message); }
+  };
+
+  if ($("#cashBtn")) $("#cashBtn").onclick = async () => {
+    const x = prompt("¿Cuánto efectivo hay ahora, contado?");
+    if (x == null) return;
+    const n = x.replace(/[$,\s]/g, "");
+    if (!/^\d+(\.\d{1,2})?$/.test(n)) return toast("Escribe solo el número, ej: 800");
+    try { const r = await call("/cash", { body: { base: Number(n) } }); D.settings = r.settings; render(); toast("💵 Efectivo guardado"); } catch (err) { toast(err.message); }
   };
 
   // reportes
@@ -922,8 +948,9 @@ function instalar() {
       t.tag = opts.body.tag; if (opts.body.client) t.client = opts.body.client; t.manualTag = true; delete t.asked; delete t.auto;
       return { tx: JSON.parse(JSON.stringify(demo.tx)), learned: opts.body.learn ? (t.merchant || t.name).toLowerCase().split(" ")[0] : null };
     }
-    if (path === "/tx") { demo.tx.unshift(Object.assign({ id: "d" + Math.random(), source: "manual", manualTag: true }, opts.body)); return { tx: JSON.parse(JSON.stringify(demo.tx)) }; }
+    if (path === "/tx") { demo.tx.unshift(Object.assign({ id: "d" + Math.random(), source: "manual", manualTag: true, cashAt: new Date().toISOString() }, opts.body)); return { tx: JSON.parse(JSON.stringify(demo.tx)) }; }
     if (path === "/email") { demo.settings.emailFeed = { ready: true, masks: opts.body.masks || [], lionMail: opts.body.lionMail || "", last: null, sheets: (opts.body.sheets || []).map((x) => (x.match(/\/d\/([\w-]+)/) || [0, x])[1]) }; return { settings: demo.settings, ingestUrl: API + "/ingest/DEMO", ordersUrl: API + "/orders/DEMO" }; }
+    if (path === "/cash") { demo.settings.cash = { base: opts.body.base, date: today(), at: new Date().toISOString() }; return { settings: demo.settings }; }
     if (path === "/settings") { Object.assign(demo.settings, opts.body); return { settings: demo.settings }; }
     return { ok: true, sync: { added: 0 } };
   }
