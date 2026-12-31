@@ -27,9 +27,27 @@
   }
   // ---------- pago de los colaboradores del mes, sumando todos sus portales ----------
   let pagosMes = null;
+  // "Por cobrar": la comisión COMPLETA en espera de las órdenes sin terminar de pagar (misma regla que commPendOf en app.js).
+  // El servidor manda el % del saldo que falta; una orden a medias no da comisión hasta pagarse completa.
+  async function comisionEnEspera(personas) {
+    if (!personas.some((p) => p.portales.some((x) => x.pend))) return;
+    const ws = (await api("/admin/workers")).workers, ms = (await api("/admin/members")).members, ventas = {};
+    for (const p of personas) for (const x of p.portales) {
+      if (!x.pend) continue;
+      const w = ws.find((k) => k.name === x.portal), m = w && ms.find((k) => k.portal === w.id && k.name.startsWith(p.name));
+      if (!m) continue;
+      const c = m.config || {}, dueno = (w.config || {}).legacyOwner;
+      const docs = (ventas[w.id] ||= (await api("/docs?cols=sales&since=0&w=" + encodeURIComponent(w.id))).docs);
+      const espera = docs.map((d) => d.data).filter((s) => !["pagada", "cancelada"].includes(s.status) && (s.by || dueno) === m.id
+        && (c.commissionBrands || []).includes(s.brand) && (!c.commissionFrom || (s.saleDay || "") >= c.commissionFrom));
+      if (espera.length !== x.pend) continue; // si no cuadra con el servidor, se deja su número
+      x.pendComm = espera.reduce((t, s) => t + (s.paidDay ? (s.addons || []).filter((e) => e.sep && !e.settledDay).reduce((a, e) => a + e.amount, 0) : s.total), 0) * (c.commission || 0);
+    }
+  }
   async function paintPagos() {
     const el = document.getElementById("aPagos"); if (!el) return;
     let r; try { r = await api("/admin/pagos" + (pagosMes ? "?mes=" + pagosMes : "")); } catch (e) { el.innerHTML = `<section class="panel"><p class="errmsg">No se pudo calcular el pago: ${esc(e.message)}</p></section>`; return; }
+    try { await comisionEnEspera(r.personas); } catch (e) {}
     const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
     const mesN = (k) => MESES[+k.slice(5, 7) - 1] + " " + k.slice(0, 4);
     const shift = (k, d) => { const [y, m] = k.split("-").map(Number), t = new Date(Date.UTC(y, m - 1 + d, 1)); return t.toISOString().slice(0, 7); };
@@ -46,7 +64,7 @@
         <div class="stat"><span class="lbl">Total a pagar</span><b>${money(r.total)}</b><span class="muted">entre todos</span></div></div>
       <div class="scroll"><table class="t"><thead><tr><th>Colaborador</th><th>Comisión (2%) por empresa</th><th class="r">Sueldo base</th><th class="r">Sueldo + comisiones</th><th class="r">Bono meta del mes</th><th class="r">Total a pagar</th></tr></thead>
       <tbody>${r.personas.map(row).join("")}</tbody></table></div>
-      <p class="muted" style="margin:0;font-size:.85rem">"Sueldo + comisiones" es lo mismo que cada uno ve en su resumen. La comisión se gana cuando la orden queda pagada completa; lo "por cobrar" entra el mes en que paguen. El bono sale de su meta individual (todo lo que vendió en sus portales).</p></section>`;
+      <p class="muted" style="margin:0;font-size:.85rem">"Sueldo + comisiones" es lo mismo que cada uno ve en su resumen. La comisión se gana cuando la orden queda pagada completa; "por cobrar" es la comisión completa de las órdenes que aún no terminan de pagar, y entra el mes en que paguen. El bono sale de su meta individual (todo lo que vendió en sus portales).</p></section>`;
     el.querySelectorAll("[data-pm]").forEach((b) => b.onclick = () => { b.disabled = true; pagosMes = b.dataset.pm || null; paintPagos(); });
   }
   // ---------- SMS: celulares de EE. UU. (uno por empresa) y bandeja de todas las empresas ----------
