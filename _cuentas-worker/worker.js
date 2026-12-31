@@ -1510,7 +1510,7 @@ async function buildReport(env, kind, refDate) {
   if (s.zero && to < s.zero.date) {
     // el periodo terminó antes de empezar en cero: se lee también del archivo (lo que cruza el cero solo cuenta lo nuevo)
     const arch = await getOld(env);
-    if (arch) { const have = new Set(txs.flatMap(allIds)); rows = txs.concat(arch.rows.filter((t) => !allIds(t).some((k) => have.has(k)))); }
+    if (arch) { const have = new Set(txs.flatMap(allIds)); rows = txs.concat(arch.rows.filter((t) => !t.gone && !allIds(t).some((k) => have.has(k)))); }
     if (s.zero.cutoff && s.zero.cutoff.date) CUT = s.zero.cutoff.date;
   }
   const cur = summarize(rows, s.tags, from, to);
