@@ -13,7 +13,7 @@ const h12 = (m) => `${Math.floor(m / 60) % 12 || 12}:${String(Math.round(m) % 60
 const diaTxt = (d, hoy) => { const n = Math.round((Date.parse(d) - Date.parse(hoy)) / 864e5), s = new Intl.DateTimeFormat("es", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }).format(Date.parse(d)).replace(", ", " "); return n === 0 ? `hoy ${s}` : n === 1 ? `mañana ${s}` : s; };
 const calle = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").slice(0, 4).join(" ");
 // Una orden anotada en el chat sin decir cuánto debe no se da por pagada
-const debe = (o) => (o.src.saldo > 0 ? `💵 <b>Debe $${o.src.saldo.toLocaleString("en-US", { maximumFractionDigits: 2 })}</b>` : o.tg ? "" : "✅ Pagada");
+const debe = (o) => (o.src.saldo > 0 ? `💵 <b>Debe $${o.src.saldo.toLocaleString("en-US", { maximumFractionDigits: 2 })}</b>` : o.tg ? "" : o.src.sinTotal ? "⚠️ La orden no tiene el total: pregunta si debe" : "✅ Pagada");
 const cuantos = (n) => `${n} ${n === 1 ? "delivery" : "deliveries"}`;
 const AYUDA = "Escríbeme o mándame una nota de voz con el delivery y lo pongo en el calendario del repartidor. Por ejemplo:\n\n<i>ABBA, mañana a las 3 pm, 1234 SW 8th St, Miami 33135, ramo de 100 rosas, cliente Ana 305 555 0123</i>\n\nTambién puedes preguntarme a qué hora conviene: <i>tengo un delivery mañana para el 33178</i>.\n\n/hoy: los deliveries de hoy\n/manana: los de mañana\n/delivery: agregar uno desde un grupo, con los datos en el mismo mensaje";
 
