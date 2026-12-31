@@ -65,7 +65,7 @@ npx wrangler secret put INICIAL
   Hay un enlace para cada quien (Lion ve todo; Gaby y ABBA ven lo suyo y, de la otra empresa, solo zona y hora). En un
   grupo donde ya está el bot, quien lo tiene enlazado en privado escribe /activar. Avisa
   deliveries nuevos, cancelados, entregados y con problema, con cuáles se unen, gasolina y turno, y manda el calendario
-  antes y después del turno. Los avisos llevan el número de orden y la dirección completa, solo para quien ve esa
+  antes y después del turno. Los avisos llevan el número de orden, la dirección completa y cuánto debe, solo para quien ve esa
   empresa. `POST /admin/telegram {ruta: "AAAA-MM-DD"}` manda en el momento la ruta de un día a los chats que ven todo. También agrega deliveries escritos o en nota de voz: Workers AI los lee, y solo se guardan
   cuando la persona toca "Agregar". Si después la orden se crea en el portal, queda una sola.
 - **Fotos:** las de entregas y las del ramo al llegar se borran a los 90 días y las del tablero a los 400.

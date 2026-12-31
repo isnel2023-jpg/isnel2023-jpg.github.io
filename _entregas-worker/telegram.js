@@ -12,6 +12,8 @@ const cifras = (s) => String(s || "").replace(/\D/g, "");
 const h12 = (m) => `${Math.floor(m / 60) % 12 || 12}:${String(Math.round(m) % 60).padStart(2, "0")} ${m < 720 ? "am" : "pm"}`;
 const diaTxt = (d, hoy) => { const n = Math.round((Date.parse(d) - Date.parse(hoy)) / 864e5), s = new Intl.DateTimeFormat("es", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }).format(Date.parse(d)).replace(", ", " "); return n === 0 ? `hoy ${s}` : n === 1 ? `mañana ${s}` : s; };
 const calle = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").slice(0, 4).join(" ");
+// Una orden anotada en el chat sin decir cuánto debe no se da por pagada
+const debe = (o) => (o.src.saldo > 0 ? `💵 <b>Debe $${o.src.saldo.toLocaleString("en-US", { maximumFractionDigits: 2 })}</b>` : o.tg ? "" : "✅ Pagada");
 const cuantos = (n) => `${n} ${n === 1 ? "delivery" : "deliveries"}`;
 const AYUDA = "Escríbeme o mándame una nota de voz con el delivery y lo pongo en el calendario del repartidor. Por ejemplo:\n\n<i>ABBA, mañana a las 3 pm, 1234 SW 8th St, Miami 33135, ramo de 100 rosas, cliente Ana 305 555 0123</i>\n\nTambién puedes preguntarme a qué hora conviene: <i>tengo un delivery mañana para el 33178</i>.\n\n/hoy: los deliveries de hoy\n/manana: los de mañana\n/delivery: agregar uno desde un grupo, con los datos en el mismo mensaje";
 
@@ -232,7 +234,7 @@ marca: "gaby" for Gaby Flowers, "abba" for ABBA Roses (also written Ava or Abba)
     const ag = await this.verAgenda();
     for (const o of os) {
       const e = this.ef(o), z = this.resumen(o), botones = [], rec = await this.recomendar(o.id, ag, botones);
-      await this.publicar(o.src.marca, [`🚚 <b>Delivery nuevo · ${EMP[o.src.marca]} #${h(o.src.no)}</b>`, `📅 ${e.dia ? h(diaTxt(e.dia, d)) : "Sin día"}${e.hora ? " · " + h(this.horaTg(e.hora)) : ""}`, `📍 ${h(e.direccion || "Falta la dirección")}`, o.src.producto && `💐 ${h(o.src.producto)}`, rec && "\n" + rec].filter(Boolean).join("\n"), botones);
+      await this.publicar(o.src.marca, [`🚚 <b>Delivery nuevo · ${EMP[o.src.marca]} #${h(o.src.no)}</b>`, `📅 ${e.dia ? h(diaTxt(e.dia, d)) : "Sin día"}${e.hora ? " · " + h(this.horaTg(e.hora)) : ""}`, `📍 ${h(e.direccion || "Falta la dirección")}`, o.src.producto && `💐 ${h(o.src.producto)}`, debe(o), rec && "\n" + rec].filter(Boolean).join("\n"), botones);
       // a la otra empresa solo se le dice que comparten ruta, sin datos del cliente
       const v = (ag.dias[e.dia]?.viajes || []).find((y) => y.paradas.some((p) => p.id === o.id)), otra = v && ag.ordenes.find((y) => y.marca !== o.src.marca && v.paradas.some((p) => p.id === y.id));
       if (otra) for (const c of this.bot().chats) if (c.rol === otra.marca) await this.decir(c.id, `🔗 Un delivery de ${EMP[o.src.marca]}${z.zona ? " en " + h(z.zona) : ""} va en la misma ruta que tu #${h(otra.no)}. El carro sale a las ${h12(v.sale)} (${h(diaTxt(e.dia, d))}).`);
@@ -241,7 +243,7 @@ marca: "gaby" for Gaby Flowers, "abba" for ABBA Roses (also written Ava or Abba)
   async calendarioTg(dia, rol) {
     const d = this.hoyTg(), a = this.ajustes(), os = this.ordenes(dia, dia).filter((o) => this.viva(o)), pl = await this.plan(dia), por = (id) => this.resumen(this.orden(id));
     // el número y la dirección completa, solo a quien ve esa empresa
-    const linea = (r, extra = "") => { const suya = rol === "todo" || rol === r.marca, dir = suya && this.ef(this.orden(r.id)).direccion; return `• ${r.hora == null ? "sin hora" : h12(r.hora)} · ${suya ? `<b>#${h(r.no)}</b> ` : ""}${r.empresa}${r.zona && !dir ? " · " + h(r.zona) : ""}${extra}${dir ? "\n   📍 " + h(dir) : ""}`; };
+    const linea = (r, extra = "") => { const suya = rol === "todo" || rol === r.marca, o = suya && this.orden(r.id), dir = o && this.ef(o).direccion, pago = o && debe(o); return `• ${r.hora == null ? "sin hora" : h12(r.hora)} · ${suya ? `<b>#${h(r.no)}</b> ` : ""}${r.empresa}${r.zona && !dir ? " · " + h(r.zona) : ""}${extra}${dir ? "\n   📍 " + h(dir) : ""}${pago ? "\n   " + pago : ""}`; };
     const l = [`<b>${h(diaTxt(dia, d))}</b> · ${cuantos(os.length)}`, `El repartidor trabaja de ${h12(a.inicio)} a ${h12(a.fin)}.`];
     const ruta = os.filter((o) => o.estado === "en_camino" || this.activa()?.ids.includes(o.id) && o.estado === "pendiente"), hechas = os.filter((o) => ["entregada", "fallida"].includes(o.estado));
     if (ruta.length) l.push("", "<b>En la calle</b>", ...ruta.map((o) => linea(this.resumen(o))));
